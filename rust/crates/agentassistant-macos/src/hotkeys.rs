@@ -17,6 +17,8 @@ pub enum HotkeyRole {
     Shelf,
     /// 打开最近文件（⌃⌥Return；没有文件时展开吊栏）。
     Latest,
+    /// 打开剪贴板历史（⌃⌥V）。
+    Clipboard,
 }
 
 /// 角色 → 动作。
@@ -24,6 +26,7 @@ fn action_for(role: HotkeyRole) -> fn(&mut App) {
     match role {
         HotkeyRole::Shelf => actions::toggle_shelf,
         HotkeyRole::Latest => crate::editor::open_latest,
+        HotkeyRole::Clipboard => crate::clipboard_monitor::open_history,
     }
 }
 
@@ -40,6 +43,7 @@ impl HotkeyPlan {
             bindings: vec![
                 (HotkeyRole::Shelf, HotKey::new(ctrl_opt, Code::Space)),
                 (HotkeyRole::Latest, HotKey::new(ctrl_opt, Code::Enter)),
+                (HotkeyRole::Clipboard, HotKey::new(ctrl_opt, Code::KeyV)),
             ],
         }
     }
@@ -51,6 +55,7 @@ impl HotkeyPlan {
             bindings: vec![
                 (HotkeyRole::Shelf, HotKey::new(test_mods, Code::F17)),
                 (HotkeyRole::Latest, HotKey::new(test_mods, Code::F18)),
+            (HotkeyRole::Clipboard, HotKey::new(test_mods, Code::F19)),
             ],
         }
     }
@@ -90,6 +95,18 @@ impl Hotkeys {
         self.bindings.iter().any(|b| b.role == role && b.registered)
     }
 
+    /// 菜单项标题后缀：`（<快捷键>）`；注册失败再追加“（全局快捷键不可用）”。
+    pub fn menu_suffix(&self, role: HotkeyRole) -> String {
+        let Some(binding) = self.bindings.iter().find(|b| b.role == role) else {
+            return String::new();
+        };
+        let mut suffix = format!("（{}）", describe(&binding.hotkey));
+        if !binding.registered {
+            suffix.push_str("（全局快捷键不可用）");
+        }
+        suffix
+    }
+
     fn role_of(&self, id: u32) -> Option<HotkeyRole> {
         self.bindings
             .iter()
@@ -104,6 +121,33 @@ impl Drop for Hotkeys {
             let _ = self.manager.unregister(binding.hotkey);
         }
     }
+}
+
+/// 快捷键的显示串，如 `⌃⌥V`（修饰键顺序同 macOS：⌃⌥⇧⌘）。
+fn describe(hotkey: &HotKey) -> String {
+    let mut out = String::new();
+    for (flag, symbol) in [
+        (Modifiers::CONTROL, '⌃'),
+        (Modifiers::ALT, '⌥'),
+        (Modifiers::SHIFT, '⇧'),
+        (Modifiers::META, '⌘'),
+    ] {
+        if hotkey.mods.contains(flag) {
+            out.push(symbol);
+        }
+    }
+    let key = match hotkey.key {
+        Code::Space => "Space".to_string(),
+        Code::Enter => "Return".to_string(),
+        other => {
+            let name = other.to_string();
+            name.strip_prefix("Key")
+                .or_else(|| name.strip_prefix("Digit"))
+                .unwrap_or(&name)
+                .to_string()
+        }
+    };
+    out + &key
 }
 
 /// 处理快捷键按下事件（事件泵调用）。

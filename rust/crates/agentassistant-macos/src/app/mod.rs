@@ -41,6 +41,8 @@ pub struct AppConfig {
     pub interactive: bool,
     /// 注入核心的系统接口（e2e 下把有系统副作用的换成内存实现）。
     pub ports: Ports,
+    /// 是否轮询通用剪贴板（e2e 下为 false，绝不读写通用剪贴板）。
+    pub poll_clipboard: bool,
 }
 
 impl AppConfig {
@@ -51,6 +53,7 @@ impl AppConfig {
             hotkeys: HotkeyPlan::production(),
             interactive: true,
             ports: ports::system_ports(),
+            poll_clipboard: true,
         }
     }
 
@@ -62,6 +65,7 @@ impl AppConfig {
             hotkeys: HotkeyPlan::e2e(),
             interactive: false,
             ports: ports::e2e_ports(clock),
+            poll_clipboard: false,
         }
     }
 }
@@ -91,7 +95,6 @@ pub struct App {
     pub trigger: trigger::TriggerWatch,
     #[allow(dead_code)] // 任务单 06
     pub sleep_menu: sleep_menu::SleepMenu,
-    #[allow(dead_code)] // 任务单 07
     pub clipboard: clipboard_monitor::ClipboardMonitor,
     #[allow(dead_code)] // 任务单 08
     pub settings_window: settings_window::SettingsWindow,
@@ -122,7 +125,7 @@ impl App {
             editors: Default::default(),
             trigger: Default::default(),
             sleep_menu: Default::default(),
-            clipboard: Default::default(),
+            clipboard: clipboard_monitor::ClipboardMonitor::new(config.poll_clipboard),
             settings_window: Default::default(),
             screenshots: Default::default(),
             about: Default::default(),

@@ -19,6 +19,7 @@ pub type MenuAction = fn(&mut App);
 /// 菜单分区，按显示顺序排列。
 const SECTIONS: &[fn(&App, &mut MenuBuilder)] = &[
     crate::sleep_menu::section,
+    crate::clipboard_monitor::section,
     crate::add_files::section,
     quit_section,
 ];

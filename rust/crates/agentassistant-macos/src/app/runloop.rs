@@ -24,6 +24,7 @@ const TICK_HOOKS: &[fn(&mut App)] = &[
     crate::editor::tick,
     crate::add_files::tick,
     crate::trigger::tick,
+    crate::clipboard_monitor::tick,
 ];
 
 define_class!(

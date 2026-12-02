@@ -299,13 +299,18 @@ pub fn remove_file(app: &mut App, name: &str) {
 }
 
 /// 吊栏可见时按最新内容刷新（内容不变不重建）。
-fn refresh_shelf(app: &mut App) {
+pub(crate) fn refresh_shelf(app: &mut App) {
     if !app.shelf.is_visible() {
         return;
     }
     if let Ok(view) = app.assistant.shelf_view() {
         app.shelf.update(&view);
     }
+}
+
+/// 磁盘上的文件被外部改写（如剪贴板历史更新）：让事件泵在下个周期立即检查无改动窗口的热重载。
+pub(crate) fn request_reload(app: &mut App) {
+    app.editors.last_reload = None;
 }
 
 // ───────────────────────────── 窗口事件（窗口代理调用）─────────────────────────────
