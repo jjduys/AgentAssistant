@@ -19,6 +19,7 @@ const TICK_HOOKS: &[fn(&mut App)] = &[
     crate::tray::pump_events,
     crate::menu::pump_events,
     crate::hotkeys::pump_events,
+    crate::shelf::tick,
 ];
 
 define_class!(

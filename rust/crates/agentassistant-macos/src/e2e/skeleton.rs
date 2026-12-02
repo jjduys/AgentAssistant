@@ -30,7 +30,9 @@ pub fn run(e: &mut E2e) -> E2eResult {
     );
     e.spin(0.3);
     ensure!(!e.app_is_active(), "吊栏展开不应激活本应用");
-    let titles = e.app(|app| app.shelf.card_titles());
+    // 无访问记录时按文件时间排序，同刻创建的顺序不定，这里只断言集合。
+    let mut titles = e.app(|app| app.shelf.card_titles());
+    titles.sort();
     ensure!(
         titles == ["a.md", "b.txt"],
         "卡片应为存储目录中的可见文件名，实际 {titles:?}"

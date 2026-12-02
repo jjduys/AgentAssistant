@@ -9,6 +9,7 @@
 //! 再在 [`SCENARIOS`] 末尾追加一行。场景共享同一个 App 与数据根，结束前应恢复吊栏收起等可见状态；
 //! 需要干净存储目录时调用 [`E2e::clear_files`]。
 
+mod shelf_cards;
 mod skeleton;
 
 use std::panic::{self, AssertUnwindSafe};
@@ -42,7 +43,10 @@ pub(crate) use ensure;
 type Scenario = (&'static str, fn(&mut E2e) -> E2eResult);
 
 /// 场景注册表，按顺序执行；新场景追加在末尾。
-const SCENARIOS: &[Scenario] = &[("骨架与示踪弹", skeleton::run)];
+const SCENARIOS: &[Scenario] = &[
+    ("骨架与示踪弹", skeleton::run),
+    ("吊栏卡片", shelf_cards::run),
+];
 
 /// 整体超时。
 const WATCHDOG: Duration = Duration::from_secs(90);

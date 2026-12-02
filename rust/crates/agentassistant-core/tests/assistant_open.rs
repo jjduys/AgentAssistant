@@ -1,9 +1,20 @@
-//! 核心门面 `Assistant`：以给定数据根打开，列出存储目录里的托管文件名（任务单 01 示踪弹）。
+//! 核心门面 `Assistant`：以给定数据根打开，吊栏卡片列出存储目录里的托管文件（任务单 01 示踪弹，02 起改为卡片视图）。
 
 use std::fs;
 
 use agentassistant_core::testing::{fake_ports, TempDir};
 use agentassistant_core::{Assistant, DataRoot};
+
+/// 吊栏卡片上的文件名（按卡片顺序）。
+fn card_names(assistant: &Assistant) -> Vec<String> {
+    assistant
+        .shelf_view()
+        .unwrap()
+        .cards
+        .into_iter()
+        .map(|c| c.name)
+        .collect()
+}
 
 #[test]
 fn opening_creates_the_storage_directory() {
@@ -20,11 +31,11 @@ fn empty_storage_directory_lists_no_files() {
     let tmp = TempDir::new("open-empty");
     let assistant = Assistant::open(DataRoot::new(tmp.path().to_path_buf()), fake_ports()).unwrap();
 
-    assert_eq!(assistant.file_names().unwrap(), Vec::<String>::new());
+    assert_eq!(card_names(&assistant), Vec::<String>::new());
 }
 
 #[test]
-fn lists_visible_regular_files_by_name_skipping_hidden_files_and_directories() {
+fn lists_visible_regular_files_skipping_hidden_files_and_directories() {
     let tmp = TempDir::new("open-list");
     let root = DataRoot::new(tmp.path().to_path_buf());
     let files = root.files_dir();
@@ -35,7 +46,10 @@ fn lists_visible_regular_files_by_name_skipping_hidden_files_and_directories() {
 
     let assistant = Assistant::open(root, fake_ports()).unwrap();
 
-    assert_eq!(assistant.file_names().unwrap(), vec!["a.md", "b.txt"]);
+    // 无访问记录时按文件时间排序，同刻创建的文件顺序不定，这里只断言集合。
+    let mut names = card_names(&assistant);
+    names.sort();
+    assert_eq!(names, vec!["a.md", "b.txt"]);
 }
 
 #[test]
@@ -46,7 +60,7 @@ fn file_list_reflects_changes_made_after_opening() {
 
     fs::write(root.files_dir().join("便签.md"), "x").unwrap();
 
-    assert_eq!(assistant.file_names().unwrap(), vec!["便签.md"]);
+    assert_eq!(card_names(&assistant), vec!["便签.md"]);
 }
 
 #[test]

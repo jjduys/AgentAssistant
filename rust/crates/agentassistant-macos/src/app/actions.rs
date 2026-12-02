@@ -15,10 +15,15 @@ pub fn toggle_shelf(app: &mut App) {
     }
 }
 
-/// 从核心取最新文件列表并展开吊栏；读取失败时提示错误。
+/// 从核心取吊栏卡片与位置并展开吊栏；读取失败时提示错误。
 pub fn show_shelf(app: &mut App) {
-    match app.assistant.file_names() {
-        Ok(names) => app.shelf.show(&names),
+    match app.assistant.shelf_view() {
+        Ok(view) => {
+            let frame = app
+                .assistant
+                .shelf_frame(crate::shelf::visible_frame(app.mtm));
+            app.shelf.present(frame, &view);
+        }
         Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
     }
 }

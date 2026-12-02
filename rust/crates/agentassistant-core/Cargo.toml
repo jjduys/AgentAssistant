@@ -9,6 +9,7 @@ license.workspace = true
 # 约束（ADR 0003）：只允许标准库与纯 Rust 依赖；不得依赖任何平台专用 crate，
 # 不得执行外部命令或调用系统 API。验收脚本对 Windows/Linux 目标做 cargo check 守住这一点。
 [dependencies]
+serde_json = "1"
 
 [features]
 # testing：导出假系统接口与临时目录工具，供本 crate 的集成测试与外壳 --e2e 使用
