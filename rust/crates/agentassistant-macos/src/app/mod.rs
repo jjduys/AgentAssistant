@@ -38,6 +38,8 @@ pub struct AppConfig {
     pub interactive: bool,
     /// 注入核心的系统接口（e2e 下把有系统副作用的换成内存实现）。
     pub ports: Ports,
+    /// 是否使用系统截图事件（通知与工具栏检测）；e2e 为隔离目录模式，不使用。
+    pub system_screenshot_events: bool,
 }
 
 impl AppConfig {
@@ -48,16 +50,19 @@ impl AppConfig {
             hotkeys: HotkeyPlan::production(),
             interactive: true,
             ports: ports::system_ports(),
+            system_screenshot_events: true,
         }
     }
 
     /// e2e 配置：测试快捷键（F17/F18/F19 + ⌃⌥⌘）、无模态对话框、内存命令执行。
     pub fn e2e(root: DataRoot) -> Self {
+        let screenshot_dir = screenshot_source::e2e_watch_dir(&root);
         Self {
             root,
             hotkeys: HotkeyPlan::e2e(),
             interactive: false,
-            ports: ports::e2e_ports(),
+            ports: ports::e2e_ports(screenshot_dir),
+            system_screenshot_events: false,
         }
     }
 }
@@ -103,6 +108,7 @@ impl App {
     /// 装配应用。输入：主线程标记与配置。输出：App；核心打开失败或系统组件创建失败时返回中文原因。
     pub fn build(mtm: MainThreadMarker, config: AppConfig) -> Result<Self, String> {
         dialogs::set_interactive(config.interactive);
+        let system_screenshot_events = config.system_screenshot_events;
         let assistant = Assistant::open(config.root, config.ports).map_err(|e| e.to_string())?;
         let hotkeys = Hotkeys::new(&config.hotkeys)?;
         let mut app = Self {
@@ -119,7 +125,7 @@ impl App {
             sleep_menu: Default::default(),
             clipboard: Default::default(),
             settings_window: Default::default(),
-            screenshots: Default::default(),
+            screenshots: screenshot_source::ScreenshotSource::new(system_screenshot_events),
             about: Default::default(),
             main_menu: Default::default(),
         };

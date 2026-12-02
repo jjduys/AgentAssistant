@@ -22,16 +22,20 @@ pub fn system_ports() -> Ports {
         trash: Arc::new(trash::FinderTrash),
         commands: Arc::new(command::ProcessCommands),
         images: Arc::new(image::AppKitImages),
-        screenshots: Rc::new(screenshot_env::SystemScreenshotEnv),
+        screenshots: Rc::new(screenshot_env::SystemScreenshotEnv::system()),
         hotkeys: Rc::new(hotkey_probe::GlobalHotkeyProbe),
     }
 }
 
 /// e2e 系统接口：在真实接口基础上把有系统副作用的换成内存实现
 /// （命令执行绝不触达真实 pmset / osascript）。
-pub fn e2e_ports() -> Ports {
+/// 截图环境换成只监视 `screenshot_dir` 的隔离目录模式。
+pub fn e2e_ports(screenshot_dir: std::path::PathBuf) -> Ports {
     Ports {
         commands: Arc::new(command::e2e_power()),
+        screenshots: Rc::new(screenshot_env::SystemScreenshotEnv::isolated(
+            screenshot_dir,
+        )),
         ..system_ports()
     }
 }

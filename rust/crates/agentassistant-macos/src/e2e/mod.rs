@@ -10,6 +10,7 @@
 //! 需要干净存储目录时调用 [`E2e::clear_files`]。
 
 mod add_files;
+mod screenshot;
 mod shelf_cards;
 mod skeleton;
 mod sleep;
@@ -52,6 +53,7 @@ const SCENARIOS: &[Scenario] = &[
     ("吊栏卡片", shelf_cards::run),
     ("添加文件", add_files::run),
     ("触发角与自动收起", trigger::run),
+    ("截图接收", screenshot::run),
 ];
 
 /// 整体超时。
