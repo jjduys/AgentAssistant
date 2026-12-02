@@ -34,6 +34,8 @@ const SECTIONS: &[fn(&App, &mut MenuBuilder)] = &[
 pub struct ContextMenu {
     pub menu: Menu,
     actions: HashMap<MenuId, MenuAction>,
+    /// 永不睡眠三项的句柄：睡眠状态变化时原地改属性，不重建菜单（见 `sleep_menu::sync_menu`）。
+    pub sleep: Option<crate::sleep_menu::SleepItems>,
 }
 
 impl ContextMenu {
@@ -68,6 +70,14 @@ impl ContextMenu {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// 某个顶层菜单项（按位置）当前是否可用（e2e 断言用）。分隔线、子菜单返回 `None`。
+    pub fn enabled_at(&self, index: usize) -> Option<bool> {
+        match self.menu.items().get(index)? {
+            MenuItemKind::MenuItem(i) => Some(i.is_enabled()),
+            _ => None,
+        }
     }
 
     /// 按“子菜单标题 + 子项标题”取动作（e2e 借此“点击”子菜单项）。
@@ -128,14 +138,17 @@ impl ContextMenu {
 pub struct MenuBuilder {
     menu: Menu,
     actions: HashMap<MenuId, MenuAction>,
+    /// 永不睡眠三项的句柄，由 `sleep_menu::section` 登记。
+    pub sleep: Option<crate::sleep_menu::SleepItems>,
 }
 
 impl MenuBuilder {
-    /// 追加一个普通菜单项。输入：标题、是否可用、点击动作。
-    pub fn item(&mut self, title: &str, enabled: bool, action: MenuAction) {
+    /// 追加一个普通菜单项。输入：标题、是否可用、点击动作。输出：菜单项句柄（需要原地更新时留存）。
+    pub fn item(&mut self, title: &str, enabled: bool, action: MenuAction) -> MenuItem {
         let item = MenuItem::new(title, enabled, None);
         self.actions.insert(item.id().clone(), action);
         self.menu.append(&item).expect("追加菜单项失败");
+        item
     }
 
     /// 追加一个带快捷键显示的普通菜单项（菜单展开时显示，如 ⌘Q）。输入：标题、修饰键、按键、点击动作。
@@ -184,11 +197,13 @@ pub fn build_with(fill: impl FnOnce(&mut MenuBuilder)) -> ContextMenu {
     let mut builder = MenuBuilder {
         menu: Menu::new(),
         actions: HashMap::new(),
+        sleep: None,
     };
     fill(&mut builder);
     ContextMenu {
         menu: builder.menu,
         actions: builder.actions,
+        sleep: builder.sleep,
     }
 }
 

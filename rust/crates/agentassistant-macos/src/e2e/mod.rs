@@ -65,6 +65,7 @@ type Scenario = (&'static str, fn(&mut E2e) -> E2eResult);
 const SCENARIOS: &[Scenario] = &[
     ("骨架与示踪弹", skeleton::run),
     ("永不睡眠", sleep::run),
+    ("永不睡眠菜单原地更新", sleep::run_in_place),
     ("吊栏卡片", shelf_cards::run),
     ("打开编辑拖出移出", open_edit::run),
     ("添加文件", add_files::run),

@@ -86,6 +86,8 @@ pub struct App {
     pub tray: Option<Tray>,
     /// 当前右键菜单及其动作表。
     pub menu: ContextMenu,
+    /// 右键菜单被整体重建的次数（e2e 断言“睡眠状态刷新不重建菜单”用）。
+    pub menu_rebuilds: u32,
     /// 全局快捷键。
     pub hotkeys: Hotkeys,
     /// 固定的快捷键计划（e2e）；`None` 时按设置注册。
@@ -129,6 +131,7 @@ impl App {
             shelf: Shelf::new(mtm, clock),
             tray: None,
             menu: ContextMenu::default(),
+            menu_rebuilds: 0,
             hotkeys,
             fixed_hotkeys: config.hotkeys,
             ticker: None,
@@ -162,6 +165,7 @@ impl App {
     /// 按当前状态重建右键菜单并挂到菜单栏图标上（每次右键弹出前调用）。
     pub fn refresh_menu(&mut self) {
         self.menu = crate::menu::build(self);
+        self.menu_rebuilds += 1;
         // 永不睡眠状态行（顶层第 0 项）的提示文字：muda 无 tooltip 接口，直接设给 NSMenuItem。
         self.menu
             .set_tooltip_at(0, &self.assistant.sleep_status_tooltip());

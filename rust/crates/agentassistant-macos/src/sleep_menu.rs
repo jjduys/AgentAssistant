@@ -22,6 +22,7 @@ use objc2_foundation::{NSNotification, NSObjectProtocol};
 use crate::app::{runloop::TICK_INTERVAL, App};
 use crate::dialogs;
 use crate::menu::MenuBuilder;
+use tray_icon::menu::MenuItem;
 
 /// 周期同步间隔（秒）。
 const SYNC_INTERVAL: f64 = 5.0;
@@ -35,8 +36,14 @@ pub struct SleepMenu {
     /// 系统唤醒通知置位，事件泵里取走并刷新。
     woke: Arc<AtomicBool>,
     wake_observer: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
-    /// 菜单上次按它构建时的显示特征（状态行、开关标题、是否工作中），变了才重建菜单。
-    shown: Option<(&'static str, &'static str, bool)>,
+}
+
+/// 右键菜单里永不睡眠三项的句柄。状态变化时原地改标题、可用状态与提示，
+/// 不替换菜单对象：菜单展开期间替换会让 muda 取消跟踪，把用户正在操作的菜单强制关闭。
+pub struct SleepItems {
+    status: MenuItem,
+    toggle: MenuItem,
+    refresh: MenuItem,
 }
 
 impl Default for SleepMenu {
@@ -49,7 +56,6 @@ impl Default for SleepMenu {
             receiver,
             woke: Arc::new(AtomicBool::new(false)),
             wake_observer: None,
-            shown: None,
         }
     }
 }
@@ -93,11 +99,16 @@ impl SleepMenu {
 pub fn section(app: &App, menu: &mut MenuBuilder) {
     let assistant = &app.assistant;
     let idle = !assistant.sleep_is_working();
-    menu.item(assistant.sleep_status_title(), false, noop);
+    let status = menu.item(assistant.sleep_status_title(), false, noop);
     menu.separator();
-    menu.item(assistant.sleep_toggle_title(), idle, toggle);
-    menu.item("刷新状态", idle, refresh);
+    let toggle_item = menu.item(assistant.sleep_toggle_title(), idle, toggle);
+    let refresh_item = menu.item("刷新状态", idle, refresh);
     menu.separator();
+    menu.sleep = Some(SleepItems {
+        status,
+        toggle: toggle_item,
+        refresh: refresh_item,
+    });
 }
 
 fn noop(_app: &mut App) {}
@@ -126,18 +137,16 @@ fn spawn(app: &mut App, job: Option<SleepJob>) {
     sync_menu(app);
 }
 
-/// 睡眠相关显示特征变了才重建右键菜单（避免无谓重建打扰正在展开的菜单）。
+/// 把核心当前的睡眠状态原地写到菜单项上（标题、可用状态、状态行提示），不重建菜单。
 fn sync_menu(app: &mut App) {
     let a = &app.assistant;
-    let current = (
-        a.sleep_status_title(),
-        a.sleep_toggle_title(),
-        a.sleep_is_working(),
-    );
-    if app.sleep_menu.shown != Some(current) {
-        app.sleep_menu.shown = Some(current);
-        app.refresh_menu();
-    }
+    let idle = !a.sleep_is_working();
+    let Some(items) = &app.menu.sleep else { return };
+    items.status.set_text(a.sleep_status_title());
+    items.toggle.set_text(a.sleep_toggle_title());
+    items.toggle.set_enabled(idle);
+    items.refresh.set_enabled(idle);
+    app.menu.set_tooltip_at(0, &a.sleep_status_tooltip());
 }
 
 /// 事件泵钩子：首次启动读取、5 秒周期同步、唤醒刷新、回收后台结果。
