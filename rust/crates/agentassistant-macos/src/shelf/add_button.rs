@@ -9,6 +9,7 @@ use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSSt
 use tray_icon::menu::ContextMenu as _;
 
 use crate::app::with_app;
+use crate::trigger::TriggerBlock;
 
 /// 按钮边长。
 pub const BUTTON_SIZE: f64 = 28.0;
@@ -25,11 +26,16 @@ define_class!(
     impl AddButtonTarget {
         #[unsafe(method(plusClicked:))]
         fn plus_clicked(&self, sender: &AnyObject) {
-            let menu = with_app(|app| app.add_files.plus_menu().menu.clone());
+            let menu = with_app(|app| {
+                // 弹出期间暂停自动收起、忽略外部点击（任务单 05 约定）。
+                app.trigger.set_block(TriggerBlock::AddMenu, true);
+                app.add_files.plus_menu().menu.clone()
+            });
             if let Some(menu) = menu {
                 let view = sender as *const AnyObject as *const std::ffi::c_void;
                 // SAFETY: sender 是点击的 NSButton，弹出期间保持有效。
                 unsafe { menu.show_context_menu_for_nsview(view, None) };
+                with_app(|app| app.trigger.set_block(TriggerBlock::AddMenu, false));
             }
         }
     }

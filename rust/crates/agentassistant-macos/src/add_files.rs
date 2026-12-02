@@ -229,8 +229,7 @@ fn read_content(pasteboard: &NSPasteboard, mtm: MainThreadMarker) -> PasteConten
     } else {
         None
     };
-    let text =
-        unsafe { pasteboard.stringForType(NSPasteboardTypeString) }.map(|s| s.to_string());
+    let text = unsafe { pasteboard.stringForType(NSPasteboardTypeString) }.map(|s| s.to_string());
     PasteContent {
         file_paths,
         png,

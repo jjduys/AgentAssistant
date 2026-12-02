@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use agentassistant_core::assistant::PasteContent;
 use agentassistant_core::documents::{
     new_document_dialog_title, new_document_menu_title, NEW_DOCUMENT_EXTENSIONS,
 };
 use agentassistant_core::testing::{fake_ports, FakeClock, TempDir};
-use agentassistant_core::assistant::PasteContent;
 use agentassistant_core::{Assistant, DataRoot};
 
 struct Fixture {

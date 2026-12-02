@@ -5,7 +5,7 @@
 //! 本模块不依赖任何平台类型，外壳负责把 NSRect/NSPoint 与之互转。
 
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::assistant::OpenContext;
 use crate::error::CoreResult;
@@ -312,12 +312,52 @@ impl ShelfView {
     }
 }
 
+// ─────────────────────────── 自动收起时钟 ───────────────────────────
+
+/// 指针离开吊栏与触发角后自动收起的等待时长。
+pub const DISMISS_DELAY: Duration = Duration::from_secs(3);
+
+/// 自动收起时钟（纯逻辑，时间由调用方传入）：
+/// 指针在区域内或正在拖拽 → 清空倒计时；离开且无倒计时 → 设定“现在 + 3 秒”；
+/// 到达期限即应收起；重新进入取消倒计时；拖拽在外部结束后重新计时 3 秒。
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct DismissalClock {
+    deadline: Option<SystemTime>,
+}
+
+impl DismissalClock {
+    /// 记一次采样。输入：指针是否在“吊栏窗口 ∪ 触发角区域”内、是否正在拖拽、当前时间。
+    pub fn update(&mut self, inside: bool, dragging: bool, now: SystemTime) {
+        if inside || dragging {
+            self.deadline = None;
+        } else if self.deadline.is_none() {
+            self.deadline = Some(now + DISMISS_DELAY);
+        }
+    }
+
+    /// 当前时间是否已到收起期限。
+    pub fn should_dismiss(&self, now: SystemTime) -> bool {
+        self.deadline.is_some_and(|deadline| now >= deadline)
+    }
+
+    /// 清空倒计时（吊栏收起、弹出“＋”菜单等场合）。
+    pub fn reset(&mut self) {
+        self.deadline = None;
+    }
+}
+
 // ─────────────────────────── 运行状态 ───────────────────────────
 
 /// 吊栏策略的运行状态：当前触发角（任务单 08 接设置，05 接自动收起时钟）。
 #[derive(Debug, Default)]
 pub struct ShelfState {
     pub(crate) trigger_corner: TriggerCorner,
+    /// 自动收起时钟（任务单 05）。
+    pub(crate) dismissal: DismissalClock,
+    /// 上一次采样时指针是否在触发角内（用于判定“从外部进入”）。
+    pub(crate) pointer_was_in_corner: bool,
+    /// 是否正在拖拽（吊栏内拖入、卡片拖出期间）。
+    pub(crate) dragging: bool,
 }
 
 impl ShelfState {

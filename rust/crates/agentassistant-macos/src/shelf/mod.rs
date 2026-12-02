@@ -350,8 +350,7 @@ impl Shelf {
             NSSize::new(canvas.width, 16.0),
         ));
         self.empty_label.setHidden(total != 0);
-        self.add_button
-            .layout(canvas, height, STRIP_MARGIN_Y);
+        self.add_button.layout(canvas, height, STRIP_MARGIN_Y);
         self.update_fold_labels();
     }
 

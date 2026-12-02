@@ -25,7 +25,19 @@ define_class!(
     impl DropCanvas {
         #[unsafe(method(draggingEntered:))]
         fn dragging_entered(&self, _sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            // 拖入期间不自动收起（任务单 05 约定）。
+            with_app(|app| app.assistant.set_dragging(true));
             NSDragOperation::Copy
+        }
+
+        #[unsafe(method(draggingExited:))]
+        fn dragging_exited(&self, _sender: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+            with_app(|app| app.assistant.set_dragging(false));
+        }
+
+        #[unsafe(method(concludeDragOperation:))]
+        fn conclude_drag_operation(&self, _sender: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+            with_app(|app| app.assistant.set_dragging(false));
         }
 
         #[unsafe(method(performDragOperation:))]

@@ -15,3 +15,20 @@
 
 - [10] 状态行 tooltip 未显示（muda 0.22 无接口），核心已有 `sleep_status_tooltip()`。
 - [全部] e2e 的“点击菜单”是直接调用动作函数；菜单只在显示特征变化时重建。
+
+## 来自 05（触发角与自动收起）
+
+- [03] 弹出吊栏“＋”菜单前后调用 `app.trigger.set_block(TriggerBlock::AddMenu, true/false)`。
+- [03/04] 拖入、拖出开始/结束时调用 `app.assistant.set_dragging(bool)`（拖拽中不自动收起）。
+- [08/10] 设置窗口、关于窗口显示/关闭时调用 `set_block(TriggerBlock::Settings/About, ..)`；`TriggerBlock::About` 目前带 `#[allow(dead_code)]`，10 接线后去掉。
+- [08] 触发角改变时调用门面已有的 `set_trigger_corner`。
+- [全部/10] e2e 总时长已约 36 秒（触发场景真实等待 3 秒倒计时），看门狗上限 90 秒；新增场景避免真实长等待，10 视情况把收起时钟改为可注入时间以压缩 e2e。
+- [全部] 外部点击、Esc 在 e2e 中是直接调用处理函数，未合成系统事件；真实点击列入人工清单。
+
+## 来自 03（添加文件）
+
+- [04] 新建文档后只展开吊栏，未打开编辑窗口（原版会打开）；04 做编辑器后在 `add_files::create_document` 里对返回的文件名调用打开。`create_document` 目前丢弃了核心返回的文件名。
+- [04/05] 吊栏内容视图已换成 `shelf/drop_canvas.rs` 的 `DropCanvas`（拖入与 ⌘V）；展开时面板 `makeKeyWindow`（不激活应用）以接收 ⌘V。
+- [全部] 时钟接口新增 `utc_offset_secs`（默认 0），外壳 `LocalClock` 用系统时区；`FakeClock::set_utc_offset_secs` 可控。
+- [全部] e2e 的粘贴/拖入用命名剪贴板，不碰通用剪贴板；真实 ⌘V、真实拖放、导入面板、真实“用此应用打开”列入人工清单。
+- [全部] 多个工作区并行跑 `--e2e` 会抢测试快捷键导致“测试用吊栏快捷键应注册成功”失败，需错开运行。

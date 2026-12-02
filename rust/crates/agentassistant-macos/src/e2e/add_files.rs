@@ -5,8 +5,8 @@
 use agentassistant_core::testing::TempDir;
 use objc2::AnyThread;
 use objc2_app_kit::{
-    NSApplication, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeFileURL,
-    NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF,
+    NSApplication, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG,
+    NSPasteboardTypeString, NSPasteboardTypeTIFF,
 };
 use objc2_foundation::{NSData, NSString, NSURL};
 
@@ -99,8 +99,13 @@ fn menu_structure(e: &E2e) -> E2eResult {
     // “＋”按钮：存在、宽 28、位于卡片条右侧。
     e.clear_files()?;
     e.app(crate::app::actions::show_shelf);
-    let (button, strip) = e.app(|app| (app.shelf.add_button_frame(), app.shelf.strip_screen_rect()));
-    ensure!(button.width == 28.0, "“＋”按钮宽应为 28，实际 {}", button.width);
+    let (button, strip) =
+        e.app(|app| (app.shelf.add_button_frame(), app.shelf.strip_screen_rect()));
+    ensure!(
+        button.width == 28.0,
+        "“＋”按钮宽应为 28，实际 {}",
+        button.width
+    );
     ensure!(
         button.x > strip.width && button.x + button.width <= e.app(|a| a.shelf.panel_frame().width),
         "“＋”按钮应在卡片条右侧、吊栏内，实际 {button:?}"
@@ -151,8 +156,9 @@ fn paste_text_and_images(e: &E2e) -> E2eResult {
     );
 
     // 粘贴 TIFF → 转成 PNG 文件。
-    let rep = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &NSData::with_bytes(&TINY_PNG))
-        .ok_or("无法解码测试 PNG")?;
+    let rep =
+        NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &NSData::with_bytes(&TINY_PNG))
+            .ok_or("无法解码测试 PNG")?;
     let tiff = rep.TIFFRepresentation().ok_or("无法生成 TIFF")?;
     let pb = private_pasteboard();
     pb.setData_forType(Some(&tiff), unsafe { NSPasteboardTypeTIFF });
@@ -206,7 +212,10 @@ fn paste_and_import_files(e: &E2e) -> E2eResult {
         "文件 URL 应导入且不生成便签，实际 {:?}",
         stored_names(e)
     );
-    ensure!(stored(e, "资料.md")? == "# 资料".as_bytes(), "导入内容应一致");
+    ensure!(
+        stored(e, "资料.md")? == "# 资料".as_bytes(),
+        "导入内容应一致"
+    );
     ensure!(good.exists(), "原文件应保留");
 
     let pb = private_pasteboard();
@@ -298,7 +307,9 @@ fn open_with_this_app(e: &E2e) -> E2eResult {
     std::fs::write(&file, "{}").map_err(|err| err.to_string())?;
 
     ensure!(
-        e.app(|app| NSApplication::sharedApplication(app.mtm).delegate().is_some()),
+        e.app(|app| NSApplication::sharedApplication(app.mtm)
+            .delegate()
+            .is_some()),
         "应用委托应已登记（接收“用此应用打开”）"
     );
     // 委托回调只把文件排队，事件泵随后按导入处理。
