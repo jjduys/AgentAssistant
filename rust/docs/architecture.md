@@ -53,7 +53,7 @@ rust/
         ├── ports/                  # 核心 ports 的 macOS 实现，同名文件；e2e_ports() 换内存实现
         ├── add_files.rs (03)  editor.rs (04)  trigger.rs (05)  sleep_menu.rs (06)
         ├── clipboard_monitor.rs (07)  settings_window.rs (08)  screenshot_source.rs (09)
-        ├── about.rs (10)  main_menu.rs (10)     # 占位结构体已作为 App 字段接线
+        ├── about.rs (10)  main_menu.rs (10)     # 关于对话框；应用主菜单（应用/编辑/文件）
         └── e2e/                    # 外壳测试接缝：mod.rs 框架 + 每个功能一个场景文件
 ```
 

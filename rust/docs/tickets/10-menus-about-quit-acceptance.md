@@ -4,12 +4,12 @@
 
 **Blocked by:** 03, 04, 05, 06, 07, 08, 09
 
-**Status:** ready-for-agent
+**Status:** done（分支 rust/t10-final）
 
-- [ ] e2e：右键菜单完整顺序与标题（含快捷键与“（全局快捷键不可用）”后缀）；关于文本包含各状态；退出保护两种情况
-- [ ] 验收脚本全部通过（fmt、clippy、test、跨平台 check、构建、签名校验、plist 校验、e2e、隔离数据根真实启动冒烟）
-- [ ] `rust/VALIDATION.md` 记录本次验证命令、结果、未覆盖项与残留风险；`rust/docs/manual-checklist.md` 列出需人工执行的真实系统事件检查
-- [ ] `rust/README.md` 说明构建、运行、测试、数据位置与架构
+- [x] e2e：右键菜单完整顺序与标题（含快捷键与“（全局快捷键不可用）”后缀）；关于文本包含各状态；退出保护两种情况
+- [x] 验收脚本全部通过（fmt、clippy、test、跨平台 check、构建、签名校验、plist 校验、e2e、隔离数据根真实启动冒烟）
+- [x] `rust/VALIDATION.md` 记录本次验证命令、结果、未覆盖项与残留风险；`rust/docs/manual-checklist.md` 列出需人工执行的真实系统事件检查
+- [x] `rust/README.md` 说明构建、运行、测试、数据位置与架构
 
 ## 前序任务遗留（合并时补记）
 
