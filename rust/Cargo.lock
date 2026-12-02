@@ -21,6 +21,7 @@ name = "agentassistant-macos"
 version = "0.1.0"
 dependencies = [
  "agentassistant-core",
+ "block2",
  "global-hotkey",
  "objc2",
  "objc2-app-kit",

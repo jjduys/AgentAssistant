@@ -10,3 +10,7 @@
 - [ ] 验收脚本全部通过（fmt、clippy、test、跨平台 check、构建、签名校验、plist 校验、e2e、隔离数据根真实启动冒烟）
 - [ ] `rust/VALIDATION.md` 记录本次验证命令、结果、未覆盖项与残留风险；`rust/docs/manual-checklist.md` 列出需人工执行的真实系统事件检查
 - [ ] `rust/README.md` 说明构建、运行、测试、数据位置与架构
+
+## 前序任务遗留（合并时补记）
+
+- 06：永不睡眠状态行的 tooltip 未显示（muda 0.22 无 tooltip 接口）；核心已有 `sleep_status_tooltip()`，需在外壳直接取 NSMenuItem 设置。

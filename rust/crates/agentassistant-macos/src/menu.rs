@@ -15,7 +15,7 @@ use crate::app::{actions, App};
 pub type MenuAction = fn(&mut App);
 
 /// 菜单分区，按显示顺序排列。
-const SECTIONS: &[fn(&App, &mut MenuBuilder)] = &[quit_section];
+const SECTIONS: &[fn(&App, &mut MenuBuilder)] = &[crate::sleep_menu::section, quit_section];
 
 /// 已构建的右键菜单与“菜单项 → 动作”表。
 #[derive(Default)]
@@ -61,7 +61,6 @@ impl MenuBuilder {
     }
 
     /// 追加分隔线。
-    #[allow(dead_code)] // 任务单 06 起使用
     pub fn separator(&mut self) {
         self.menu
             .append(&PredefinedMenuItem::separator())

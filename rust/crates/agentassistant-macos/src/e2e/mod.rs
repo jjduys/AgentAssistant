@@ -11,6 +11,7 @@
 
 mod shelf_cards;
 mod skeleton;
+mod sleep;
 
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -45,6 +46,7 @@ type Scenario = (&'static str, fn(&mut E2e) -> E2eResult);
 /// 场景注册表，按顺序执行；新场景追加在末尾。
 const SCENARIOS: &[Scenario] = &[
     ("骨架与示踪弹", skeleton::run),
+    ("永不睡眠", sleep::run),
     ("吊栏卡片", shelf_cards::run),
 ];
 
