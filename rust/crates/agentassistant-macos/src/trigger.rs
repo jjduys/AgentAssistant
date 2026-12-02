@@ -14,16 +14,21 @@
 //! 注入期间监视回调忽略真实键鼠事件（主人同时在用电脑时，真实点击、按键不得干扰场景），
 //! 外部点击与 Esc 由 e2e 直接调用 [`handle_click`] / [`handle_key_down`] 驱动。
 
+use std::cell::Cell;
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use agentassistant_core::assistant::{PointerSample, ShelfSignal};
 use agentassistant_core::shelf_policy::{Point, Rect};
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSEvent, NSEventMask, NSEventType, NSScreen};
-use objc2_foundation::NSRect;
+use objc2_app_kit::{
+    NSApplication, NSEvent, NSEventMask, NSEventType, NSMenuDidBeginTrackingNotification,
+    NSMenuDidEndTrackingNotification, NSScreen,
+};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSRect};
 
 use crate::app::{actions, App};
 use crate::dialogs;
@@ -74,9 +79,82 @@ impl Drop for Monitors {
     }
 }
 
+/// 状态栏右键菜单是否打开：监听 AppKit 的菜单开始/结束跟踪通知（对应原版 `statusItem.menu == nil`）。
+///
+/// muda 已占用 NSMenu 的 delegate，不能再挂 `menuWillOpen`/`menuDidClose`，所以改用通知；
+/// 只认当前右键菜单的 NSMenu（其他菜单如文本框右键菜单不算）。
+#[derive(Default)]
+struct StatusMenuWatch {
+    open: Rc<Cell<bool>>,
+    /// 当前右键菜单的 NSMenu 地址（`App::refresh_menu` 每次重建后更新）。
+    current: Rc<Cell<usize>>,
+    /// 本次打开时被跟踪的 NSMenu 地址（菜单打开期间即便被替换，也认得出它的结束通知）。
+    tracked: Rc<Cell<usize>>,
+    observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+}
+
+impl StatusMenuWatch {
+    fn install(&mut self) {
+        if !self.observers.is_empty() {
+            return;
+        }
+        let center = NSNotificationCenter::defaultCenter();
+        let object_addr = |note: NonNull<NSNotification>| -> usize {
+            // SAFETY: 通知回调期间 note 指针有效。
+            unsafe { note.as_ref() }
+                .object()
+                .map_or(0, |o| Retained::as_ptr(&o) as usize)
+        };
+        let (open, current, tracked) = (
+            self.open.clone(),
+            self.current.clone(),
+            self.tracked.clone(),
+        );
+        let begin = RcBlock::new(move |note: NonNull<NSNotification>| {
+            let addr = object_addr(note);
+            if addr != 0 && addr == current.get() {
+                tracked.set(addr);
+                open.set(true);
+            }
+        });
+        let (open, tracked) = (self.open.clone(), self.tracked.clone());
+        let end = RcBlock::new(move |note: NonNull<NSNotification>| {
+            if open.get() && object_addr(note) == tracked.get() {
+                open.set(false);
+            }
+        });
+        // SAFETY: 通知名是 AppKit 导出常量；block 只改主线程内的共享标志。
+        unsafe {
+            for (name, block) in [
+                (NSMenuDidBeginTrackingNotification, &begin),
+                (NSMenuDidEndTrackingNotification, &end),
+            ] {
+                self.observers
+                    .push(center.addObserverForName_object_queue_usingBlock(
+                        Some(name),
+                        None,
+                        None,
+                        block,
+                    ));
+            }
+        }
+    }
+}
+
+impl Drop for StatusMenuWatch {
+    fn drop(&mut self) {
+        let center = NSNotificationCenter::defaultCenter();
+        for observer in &self.observers {
+            // SAFETY: observer 由同一个通知中心的 addObserverForName 返回，只注销一次。
+            unsafe { center.removeObserver(observer.as_ref()) };
+        }
+    }
+}
+
 /// 触发角采样、自动收起与外部点击监视的外壳状态。
 #[derive(Default)]
 pub struct TriggerWatch {
+    status_menu: StatusMenuWatch,
     settings_visible: bool,
     about_visible: bool,
     add_menu_open: bool,
@@ -92,6 +170,20 @@ impl TriggerWatch {
             TriggerBlock::About => self.about_visible = on,
             TriggerBlock::AddMenu => self.add_menu_open = on,
         }
+    }
+
+    /// 登记当前右键菜单的 NSMenu（每次重建菜单后调用），并确保菜单开合通知已订阅。
+    pub fn track_status_menu(&mut self, menu: &crate::menu::ContextMenu) {
+        self.status_menu.install();
+        let ns_menu = menu.ns_menu();
+        self.status_menu
+            .current
+            .set(Retained::as_ptr(&ns_menu) as usize);
+    }
+
+    /// 状态栏右键菜单是否正打开着。
+    pub fn status_menu_open(&self) -> bool {
+        self.status_menu.open.get()
     }
 
     /// 注入鼠标状态（e2e 用）：`Some((位置, 是否按着鼠标键))` 取代真实鼠标，`None` 恢复真实鼠标。
@@ -245,7 +337,10 @@ pub fn tick(app: &mut App) {
         screens: ns_screens.iter().copied().map(core_rect).collect(),
         shelf_frame: app.shelf.is_visible().then(|| app.shelf.panel_frame()),
         mouse_down,
-        trigger_blocked: modal || app.trigger.settings_visible || app.trigger.about_visible,
+        trigger_blocked: modal
+            || app.trigger.settings_visible
+            || app.trigger.about_visible
+            || app.trigger.status_menu_open(),
         dismissal_paused: app.trigger.add_menu_open,
     };
     match app.assistant.sample_pointer(&sample) {

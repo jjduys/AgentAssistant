@@ -166,6 +166,7 @@ impl App {
     pub fn refresh_menu(&mut self) {
         self.menu = crate::menu::build(self);
         self.menu_rebuilds += 1;
+        self.trigger.track_status_menu(&self.menu);
         // 永不睡眠状态行（顶层第 0 项）的提示文字：muda 无 tooltip 接口，直接设给 NSMenuItem。
         self.menu
             .set_tooltip_at(0, &self.assistant.sleep_status_tooltip());

@@ -72,6 +72,10 @@ const SCENARIOS: &[Scenario] = &[
     ("剪贴板历史", clipboard::run),
     ("触发角与自动收起", trigger::run),
     ("拖入离开保持拖拽状态", trigger::run_drag_exit),
+    (
+        "右键菜单打开期间不触发角展开",
+        trigger::run_status_menu_open,
+    ),
     // 截图接收故意排在会推进受控时钟的场景之后：每个场景开始前时钟都会对齐回真实时间，
     // 场景顺序不应影响结果（此前它必须排在吊栏卡片之前）。
     ("截图接收", screenshot::run),

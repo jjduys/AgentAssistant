@@ -121,7 +121,7 @@ impl ContextMenu {
     }
 
     /// muda 菜单对应的原生 NSMenu（与托盘弹出的是同一个对象）。
-    fn ns_menu(&self) -> objc2::rc::Retained<NSMenu> {
+    pub(crate) fn ns_menu(&self) -> objc2::rc::Retained<NSMenu> {
         let ptr = self.menu.ns_menu() as *mut NSMenu;
         // SAFETY: muda 的 `ns_menu()` 返回其持有的 NSMenu 裸指针（仍由 Menu 持有）；
         // 这里立刻 retain，只在主线程使用。

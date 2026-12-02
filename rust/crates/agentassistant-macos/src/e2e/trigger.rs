@@ -8,7 +8,10 @@
 use agentassistant_core::shelf_policy::{Point, Rect, TriggerCorner};
 use objc2::runtime::ProtocolObject;
 use objc2::{msg_send, Message};
-use objc2_app_kit::{NSDraggingInfo, NSScreen};
+use objc2_app_kit::{
+    NSDraggingInfo, NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification, NSScreen,
+};
+use objc2_foundation::NSNotificationCenter;
 
 use super::{ensure, E2e, E2eResult};
 use crate::app::actions;
@@ -256,6 +259,53 @@ pub fn run_drag_exit(e: &mut E2e) -> E2eResult {
     wait_and_sample(e, center, true, 0.2);
     ensure!(!visible(e), "拖拽结束 3 秒后吊栏应收起");
 
+    park(e, center, false);
+    e.resume_clock();
+    Ok(())
+}
+
+/// 发出右键菜单（状态栏菜单）开始/结束跟踪的真实 AppKit 通知（object 为当前菜单的 NSMenu）。
+fn post_menu_tracking(e: &E2e, begin: bool) {
+    let menu = e.app(|app| app.menu.ns_menu());
+    // SAFETY: 通知名是 AppKit 导出的常量；在主线程发送，观察者只改共享标志。
+    unsafe {
+        let name = if begin {
+            NSMenuDidBeginTrackingNotification
+        } else {
+            NSMenuDidEndTrackingNotification
+        };
+        NSNotificationCenter::defaultCenter().postNotificationName_object(name, Some(&menu));
+    }
+}
+
+/// 右键菜单打开期间触发角不展开吊栏（原版 `App.swift:120` 要求 `statusItem.menu == nil`）；菜单关闭后恢复。
+pub fn run_status_menu_open(e: &mut E2e) -> E2eResult {
+    let (center, top_left) = e.app(|app| {
+        let f = NSScreen::mainScreen(app.mtm).map(|s| s.frame()).unwrap();
+        (
+            Point {
+                x: f.origin.x + f.size.width / 2.0,
+                y: f.origin.y + f.size.height / 2.0,
+            },
+            Point {
+                x: f.origin.x + 5.0,
+                y: f.origin.y + f.size.height - 5.0,
+            },
+        )
+    });
+    e.freeze_clock();
+    e.app(|app| app.assistant.set_trigger_corner(TriggerCorner::TopLeft));
+    e.app(|app| app.shelf.hide());
+    park(e, center, false);
+
+    post_menu_tracking(e, true);
+    park(e, top_left, false);
+    ensure!(!visible(e), "右键菜单打开期间进入触发角不应展开吊栏");
+    park(e, center, false);
+
+    post_menu_tracking(e, false);
+    reopen_by_corner(e, center, top_left)?;
+    e.app(|app| app.shelf.hide());
     park(e, center, false);
     e.resume_clock();
     Ok(())
