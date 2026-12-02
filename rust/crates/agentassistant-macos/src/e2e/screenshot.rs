@@ -60,7 +60,8 @@ pub fn run(e: &mut E2e) -> E2eResult {
             settle(e, 1.2);
             e.wait_until(2.0, |_| stored("截图-current-session.png"))
         },
-        "会话内的截图应被导入"
+        "会话内的截图应被导入；状态：{}",
+        e.app(|app| app.assistant.screenshot_status().to_string())
     );
     ensure!(
         e.app(|app| app.assistant.screenshot_status() == "已挂载本次截图"),
