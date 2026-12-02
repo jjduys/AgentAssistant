@@ -39,3 +39,9 @@
 - [全部] 时钟接口新增 `utc_offset_secs`（默认 0），外壳 `LocalClock` 用系统时区；`FakeClock::set_utc_offset_secs` 可控。
 - [全部] e2e 的粘贴/拖入用命名剪贴板，不碰通用剪贴板；真实 ⌘V、真实拖放、导入面板、真实“用此应用打开”列入人工清单。
 - [全部] 多个工作区并行跑 `--e2e` 会抢测试快捷键导致“测试用吊栏快捷键应注册成功”失败，需错开运行。
+
+## 来自 e2e 稳定性诊断（骨架激活断言、触发角偶发失败）
+
+- [全部] 判断“是否激活本应用”用 `E2e::activation_mark` + `activated_since`（系统前台应用 + 激活通知），不要用 `NSApplication.isActive`：吊栏面板成为 key 窗口（接收 ⌘V、Esc 所需）时它也报 true，但系统前台应用不变。
+- [全部] e2e 时钟是 `testing::ControlledClock`：需要等待核心计时（自动收起 3 秒、吊栏 2 秒刷新）时用 `freeze_clock` / `advance_clock` 推进并直接调用事件泵钩子，场景结束前 `resume_clock`；不要真实等待。e2e 总时长约 11 秒。
+- [全部] 注入指针期间（e2e 全程），触发角监视忽略真实键鼠事件；外部点击、Esc 仍由场景直接调用处理函数。

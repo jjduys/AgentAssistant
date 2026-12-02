@@ -10,7 +10,10 @@ mod add_button;
 mod card;
 mod drop_canvas;
 
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use agentassistant_core::ports::Clock;
 
 use agentassistant_core::shelf_policy::{Point, Rect, ShelfStripLayout, ShelfView, EMPTY_TEXT};
 use objc2::rc::Retained;
@@ -124,12 +127,14 @@ pub struct Shelf {
     signature: Option<String>,
     /// 卡片重建次数（e2e 断言“内容不变不重建”用）。
     rebuilds: usize,
-    last_refresh: Instant,
+    /// 刷新周期用的时钟（与核心同一个；e2e 下可冻结、推进）。
+    clock: Arc<dyn Clock>,
+    last_refresh: SystemTime,
 }
 
 impl Shelf {
-    /// 创建（不显示）吊栏面板。
-    pub fn new(mtm: MainThreadMarker) -> Self {
+    /// 创建（不显示）吊栏面板。输入：主线程标记与时钟（定期刷新按它计时）。
+    pub fn new(mtm: MainThreadMarker, clock: Arc<dyn Clock>) -> Self {
         let frame = NSRect::new(
             NSPoint::ZERO,
             NSSize::new(1000.0, ShelfStripLayout::CARD_HEIGHT + 8.0),
@@ -199,13 +204,19 @@ impl Shelf {
             cards: Vec::new(),
             signature: None,
             rebuilds: 0,
-            last_refresh: Instant::now(),
+            last_refresh: clock.now(),
+            clock,
         }
     }
 
     /// 吊栏是否可见。
     pub fn is_visible(&self) -> bool {
         self.panel.isVisible()
+    }
+
+    /// 吊栏面板是否为 key 窗口（能接收 ⌘V、Esc）。
+    pub fn is_key(&self) -> bool {
+        self.panel.isKeyWindow()
     }
 
     /// 摆到给定位置、按视图模型重建卡片并展开（不激活本应用）。
@@ -218,12 +229,12 @@ impl Shelf {
         self.panel.orderFrontRegardless();
         // 非激活面板成为 key 窗口不会激活本应用，但能接收 ⌘V（任务单 03）。
         self.panel.makeKeyWindow();
-        self.last_refresh = Instant::now();
+        self.last_refresh = self.clock.now();
     }
 
     /// 刷新：签名与上次相同则什么都不做；不同则重建卡片并回到最新一端。
     pub fn update(&mut self, view: &ShelfView) {
-        self.last_refresh = Instant::now();
+        self.last_refresh = self.clock.now();
         if self.signature.as_deref() != Some(&view.signature) {
             self.rebuild(view);
         }
@@ -231,12 +242,15 @@ impl Shelf {
 
     /// 记一次刷新尝试（失败时也推迟下一次）。
     fn touch_refresh(&mut self) {
-        self.last_refresh = Instant::now();
+        self.last_refresh = self.clock.now();
     }
 
-    /// 是否到了定期刷新的时间。
+    /// 是否到了定期刷新的时间（系统时间被往回调时也视为到期，刷新后重新计时）。
     fn refresh_due(&self) -> bool {
-        self.last_refresh.elapsed() >= REFRESH_INTERVAL
+        self.clock
+            .now()
+            .duration_since(self.last_refresh)
+            .map_or(true, |elapsed| elapsed >= REFRESH_INTERVAL)
     }
 
     /// 收起吊栏。

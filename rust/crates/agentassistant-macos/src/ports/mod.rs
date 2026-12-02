@@ -13,12 +13,18 @@ pub use command::e2e_power;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use agentassistant_core::ports::Clock;
 use agentassistant_core::Ports;
+
+/// 真实系统时钟（本地时区感知）。
+pub fn local_clock() -> Arc<dyn Clock> {
+    Arc::new(clock::LocalClock)
+}
 
 /// 真实系统接口（普通模式）。
 pub fn system_ports() -> Ports {
     Ports {
-        clock: Arc::new(clock::LocalClock),
+        clock: local_clock(),
         trash: Arc::new(trash::FinderTrash),
         commands: Arc::new(command::ProcessCommands),
         images: Arc::new(image::AppKitImages),
@@ -28,9 +34,11 @@ pub fn system_ports() -> Ports {
 }
 
 /// e2e 系统接口：在真实接口基础上把有系统副作用的换成内存实现
-/// （命令执行绝不触达真实 pmset / osascript）。
-pub fn e2e_ports() -> Ports {
+/// （命令执行绝不触达真实 pmset / osascript），时钟换成 e2e 可冻结、可推进的受控时钟。
+/// 输入：受控时钟（通常包着 [`local_clock`]）。
+pub fn e2e_ports(clock: Arc<dyn Clock>) -> Ports {
     Ports {
+        clock,
         // 内存回收站：文件离开存储目录即可，不往真实废纸篓扔东西。
         trash: Arc::new(agentassistant_core::testing::MemoryTrash::default()),
         commands: Arc::new(command::e2e_power()),

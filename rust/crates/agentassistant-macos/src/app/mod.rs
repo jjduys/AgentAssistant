@@ -14,6 +14,9 @@ pub mod runloop;
 use std::cell::RefCell;
 use std::process::ExitCode;
 
+use std::sync::Arc;
+
+use agentassistant_core::testing::ControlledClock;
 use agentassistant_core::{Assistant, DataRoot, Ports};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
@@ -51,13 +54,14 @@ impl AppConfig {
         }
     }
 
-    /// e2e 配置：测试快捷键（F17/F18/F19 + ⌃⌥⌘）、无模态对话框、内存命令执行。
-    pub fn e2e(root: DataRoot) -> Self {
+    /// e2e 配置：测试快捷键（F17/F18/F19 + ⌃⌥⌘）、无模态对话框、内存命令执行、
+    /// 受控时钟（场景可冻结并推进时间，见 `e2e::E2e::advance_clock`）。
+    pub fn e2e(root: DataRoot, clock: Arc<ControlledClock>) -> Self {
         Self {
             root,
             hotkeys: HotkeyPlan::e2e(),
             interactive: false,
-            ports: ports::e2e_ports(),
+            ports: ports::e2e_ports(clock),
         }
     }
 }
@@ -103,12 +107,13 @@ impl App {
     /// 装配应用。输入：主线程标记与配置。输出：App；核心打开失败或系统组件创建失败时返回中文原因。
     pub fn build(mtm: MainThreadMarker, config: AppConfig) -> Result<Self, String> {
         dialogs::set_interactive(config.interactive);
+        let clock = config.ports.clock.clone();
         let assistant = Assistant::open(config.root, config.ports).map_err(|e| e.to_string())?;
         let hotkeys = Hotkeys::new(&config.hotkeys)?;
         let mut app = Self {
             mtm,
             assistant,
-            shelf: Shelf::new(mtm),
+            shelf: Shelf::new(mtm, clock),
             tray: None,
             menu: ContextMenu::default(),
             hotkeys,

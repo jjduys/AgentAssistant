@@ -1,6 +1,9 @@
-//! e2e 场景·触发角与自动收起（任务单 05）：用注入的鼠标位置序列驱动真实的事件泵采样，
-//! 断言吊栏窗口的可见性变化；外部点击与 Esc 通过监视回调使用的同一组处理函数驱动。
-//! 不合成任何系统级键鼠事件。
+//! e2e 场景·触发角与自动收起（任务单 05）：用注入的鼠标位置序列驱动采样，断言吊栏窗口的可见性变化；
+//! 外部点击与 Esc 通过监视回调使用的同一组处理函数驱动。不合成任何系统级键鼠事件。
+//!
+//! 确定性：场景开始时冻结受控时钟，3 秒倒计时靠 `advance_clock` 推进而非真实等待；每步注入后
+//! 直接调用事件泵钩子 `trigger::tick` 采样一次（定时器期间照常触发，同一指针与时刻下重复采样结果不变）。
+//! 只有第一次进入触发角走真实定时器，验证钩子已挂到事件泵。
 
 use agentassistant_core::shelf_policy::{Point, Rect, TriggerCorner};
 use objc2_app_kit::NSScreen;
@@ -29,6 +32,7 @@ pub fn run(e: &mut E2e) -> E2eResult {
     });
     ensure!(!screens.is_empty(), "没有可用屏幕");
     let main = screens[0];
+    e.freeze_clock();
     e.app(|app| app.assistant.set_trigger_corner(TriggerCorner::TopLeft));
     e.app(|app| app.shelf.hide());
 
@@ -50,7 +54,6 @@ pub fn run(e: &mut E2e) -> E2eResult {
     };
 
     park(e, center, false);
-    e.spin(0.3);
     ensure!(!visible(e), "鼠标在屏幕中部时吊栏应保持收起");
     ensure!(
         e.app(|app| app.trigger.monitors_installed()),
@@ -60,24 +63,23 @@ pub fn run(e: &mut E2e) -> E2eResult {
     // 菜单栏中部与其他角不触发。
     for (label, spot) in [("菜单栏中部", top_middle), ("右下角", bottom_right)] {
         park(e, spot, false);
-        e.spin(0.4);
         ensure!(!visible(e), "{label}不应触发吊栏");
         park(e, center, false);
-        e.spin(0.2);
     }
 
-    // 所选角：进入后展开，并贴在屏幕内。
-    park(e, top_left, false);
+    // 所选角：进入后展开（由事件泵定时器采样），并贴在屏幕内。
+    let mark = e.activation_mark();
+    e.app(|app| app.trigger.inject_pointer(Some((top_left, false))));
     ensure!(
-        e.wait_until(1.0, |app| app.shelf.is_visible()),
-        "鼠标进入左上角后吊栏应展开"
+        e.wait_until(5.0, |app| app.shelf.is_visible()),
+        "鼠标进入左上角后吊栏应展开（事件泵应在采样）"
     );
     let panel = e.app(|app| app.shelf.panel_frame());
     ensure!(
         main.contains_rect(&panel),
         "吊栏应在屏内，实际 {panel:?} 屏幕 {main:?}"
     );
-    ensure!(!e.app_is_active(), "触发展开不应激活本应用");
+    ensure!(!e.activated_since(mark), "触发展开不应激活本应用");
 
     // 悬停在吊栏内：保持显示超过 3 秒。
     let inside = Point {
@@ -85,52 +87,44 @@ pub fn run(e: &mut E2e) -> E2eResult {
         y: panel.y + panel.height / 2.0,
     };
     park(e, inside, false);
-    e.spin(DISMISS_SECONDS + 0.4);
+    wait_and_sample(e, inside, false, DISMISS_SECONDS + 0.5);
     ensure!(visible(e), "鼠标悬停在吊栏内时不应自动收起");
 
-    // 离开：2.5 秒内保持，之后收起。
+    // 离开：2.9 秒保持，满 3 秒收起。
     park(e, center, false);
-    e.spin(DISMISS_SECONDS - 0.6);
+    wait_and_sample(e, center, false, DISMISS_SECONDS - 0.1);
     ensure!(visible(e), "离开不足 3 秒不应收起");
-    ensure!(
-        e.wait_until(1.5, |app| !app.shelf.is_visible()),
-        "离开 3 秒后吊栏应自动收起"
-    );
+    wait_and_sample(e, center, false, 0.1);
+    ensure!(!visible(e), "离开 3 秒后吊栏应自动收起");
 
-    // 重新进入取消倒计时：先展开，离开 2 秒，回到吊栏内，再等 3.5 秒仍可见。
+    // 重新进入取消倒计时：先展开，离开 2 秒，回到吊栏内，再过 3.5 秒仍可见。
     reopen_by_corner(e, center, top_left)?;
     park(e, center, false);
-    e.spin(2.0);
+    wait_and_sample(e, center, false, 2.0);
     park(e, inside, false);
-    e.spin(DISMISS_SECONDS + 0.5);
+    wait_and_sample(e, inside, false, DISMISS_SECONDS + 0.5);
     ensure!(visible(e), "回到吊栏内应取消倒计时");
 
     // 拖拽中不收起；在外部结束后重新计时 3 秒。
     e.app(|app| app.assistant.set_dragging(true));
     park(e, center, true);
-    e.spin(DISMISS_SECONDS + 0.5);
+    wait_and_sample(e, center, true, DISMISS_SECONDS + 0.5);
     ensure!(visible(e), "拖拽进行中不应收起");
     park(e, center, false);
-    e.spin(DISMISS_SECONDS - 0.8);
+    wait_and_sample(e, center, false, DISMISS_SECONDS - 0.1);
     ensure!(visible(e), "拖拽在外部结束后应重新计时，不应立即收起");
-    ensure!(
-        e.wait_until(2.0, |app| !app.shelf.is_visible()),
-        "拖拽结束 3 秒后应收起"
-    );
+    wait_and_sample(e, center, false, 0.1);
+    ensure!(!visible(e), "拖拽结束 3 秒后应收起");
 
     // 阻止触发：设置窗口可见、按着鼠标键。
     e.app(|app| app.trigger.set_block(TriggerBlock::Settings, true));
     park(e, top_left, false);
-    e.spin(0.4);
     ensure!(!visible(e), "设置窗口可见时触发角不应触发");
     park(e, center, false);
-    e.spin(0.2);
     e.app(|app| app.trigger.set_block(TriggerBlock::Settings, false));
     park(e, top_left, true);
-    e.spin(0.4);
     ensure!(!visible(e), "按着鼠标键时触发角不应触发");
     park(e, center, false);
-    e.spin(0.2);
 
     // 外部点击与 Esc。
     reopen_by_corner(e, center, top_left)?;
@@ -161,12 +155,11 @@ pub fn run(e: &mut E2e) -> E2eResult {
     // 已可见时进入触发角不重复展开（也不重置）：用快捷键展开后进入触发角仍只有一个可见吊栏。
     e.app(actions::show_shelf);
     park(e, top_left, false);
-    e.spin(0.3);
     ensure!(visible(e), "吊栏已可见时进入触发角应保持可见");
     e.app(|app| app.shelf.hide());
 
-    e.app(|app| app.trigger.inject_pointer(Some((center, false))));
-    e.spin(0.2);
+    park(e, center, false);
+    e.resume_clock();
     Ok(())
 }
 
@@ -174,19 +167,24 @@ fn visible(e: &E2e) -> bool {
     e.app(|app| app.shelf.is_visible())
 }
 
-/// 注入指针状态并让事件泵取到一次采样。
+/// 注入指针状态并立即采样一次（与事件泵定时器调用同一个钩子）。
 fn park(e: &E2e, point: Point, mouse_down: bool) {
-    e.app(|app| app.trigger.inject_pointer(Some((point, mouse_down))));
-    e.spin(0.25);
+    e.app(|app| {
+        app.trigger.inject_pointer(Some((point, mouse_down)));
+        trigger::tick(app);
+    });
 }
 
-/// 先离开再进入触发角，等吊栏展开。
+/// 指针停在原处，受控时钟推进 `seconds` 秒后再采样一次。
+fn wait_and_sample(e: &E2e, point: Point, mouse_down: bool, seconds: f64) {
+    e.advance_clock(seconds);
+    park(e, point, mouse_down);
+}
+
+/// 先离开再进入触发角，吊栏应随即展开。
 fn reopen_by_corner(e: &E2e, away: Point, corner: Point) -> E2eResult {
     park(e, away, false);
     park(e, corner, false);
-    ensure!(
-        e.wait_until(1.0, |app| app.shelf.is_visible()),
-        "进入触发角后吊栏应展开"
-    );
+    ensure!(visible(e), "进入触发角后吊栏应展开");
     Ok(())
 }
