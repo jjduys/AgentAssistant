@@ -33,6 +33,7 @@ plist_checks() {
   plutil -lint "$plist" || return 1
   [[ $(plutil -extract CFBundleIdentifier raw "$plist") == local.agentassistant.rs ]] || { print -u2 "CFBundleIdentifier 不符"; return 1; }
   [[ $(plutil -extract LSUIElement raw "$plist") == true ]] || { print -u2 "LSUIElement 不为 true"; return 1; }
+  [[ $(plutil -extract CFBundleDocumentTypes.0.CFBundleTypeExtensions.5 raw "$plist") == csv ]] || { print -u2 "未声明文档类型（用此应用打开）"; return 1; }
   [[ $(plutil -extract LSMinimumSystemVersion raw "$plist") == 13.0 ]] || { print -u2 "最低系统版本不是 13.0"; return 1; }
 }
 

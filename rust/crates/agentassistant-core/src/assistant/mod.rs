@@ -21,6 +21,7 @@ mod sleep;
 mod trigger;
 
 pub use documents::OpenTarget;
+pub use files::{AddReport, PasteContent, NOTHING_TO_ADD_MESSAGE};
 pub use trigger::{PointerSample, ShelfSignal};
 
 use crate::data_root::DataRoot;

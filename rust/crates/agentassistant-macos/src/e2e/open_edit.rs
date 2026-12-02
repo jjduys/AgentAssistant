@@ -106,6 +106,18 @@ fn close_window(e: &E2e, name: &str) -> E2eResult {
     Ok(())
 }
 
+/// 让本应用回到非前台：打开窗口会激活应用，而后续场景（触发角）要求展开吊栏不激活本应用。
+pub fn settle_inactive(e: &E2e) {
+    use objc2_app_kit::NSApplication;
+    let nsapp = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
+    if nsapp.isActive() {
+        nsapp.hide(None);
+        e.spin(0.2);
+        nsapp.unhideWithoutActivation();
+        e.wait_until(1.0, |_| !nsapp.isActive());
+    }
+}
+
 fn cleanup(e: &E2e) {
     let names: Vec<String> = e.app(|app| {
         ["note.txt", "p.png", "edit.txt", "gbk.txt", "late.txt"]
@@ -121,6 +133,7 @@ fn cleanup(e: &E2e) {
     }
     e.app(actions::hide_shelf);
     let _ = e.clear_files();
+    settle_inactive(e);
 }
 
 fn empty_store_opens_shelf(e: &E2e) -> E2eResult {
@@ -392,7 +405,14 @@ fn remove_card(e: &E2e) -> E2eResult {
     // p.png 有预览窗口：点 × → 文件移出、窗口关闭、卡片消失；访问记录不变
     show_shelf(e)?;
     let history = e.root().files_dir().join(".access-history.json");
-    let before = std::fs::read(&history).map_err(|err| err.to_string())?;
+    // 只比较被移出文件自己的访问时间（关闭窗口后别的窗口成为前台会记录它自己的访问）。
+    let stamp = |text: &str| {
+        text.split("\"p.png\":")
+            .nth(1)
+            .map(|rest| rest.split([',', '}']).next().unwrap_or("").to_string())
+    };
+    let before = stamp(&std::fs::read_to_string(&history).map_err(|err| err.to_string())?);
+    ensure!(before.is_some(), "移出前 p.png 应有访问记录");
     with_card(e, "p.png", |c| c.click_close()).ok_or("吊栏上应有 p.png 卡片")?;
     ensure!(
         e.wait_until(2.0, |_| !e.root().files_dir().join("p.png").exists()),
@@ -410,8 +430,8 @@ fn remove_card(e: &E2e) -> E2eResult {
         "移出后吊栏应不再有该卡片"
     );
     ensure!(
-        std::fs::read(&history).map_err(|err| err.to_string())? == before,
-        "移出不应改访问记录"
+        stamp(&std::fs::read_to_string(&history).map_err(|err| err.to_string())?) == before,
+        "移出不应改被移出文件的访问记录"
     );
     e.app(actions::hide_shelf);
     Ok(())

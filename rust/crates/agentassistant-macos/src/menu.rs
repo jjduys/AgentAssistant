@@ -7,7 +7,9 @@
 
 use std::collections::HashMap;
 
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, MenuItemKind, PredefinedMenuItem};
+use tray_icon::menu::{
+    Menu, MenuEvent, MenuId, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu,
+};
 
 use crate::app::{actions, App};
 
@@ -15,7 +17,11 @@ use crate::app::{actions, App};
 pub type MenuAction = fn(&mut App);
 
 /// 菜单分区，按显示顺序排列。
-const SECTIONS: &[fn(&App, &mut MenuBuilder)] = &[crate::sleep_menu::section, quit_section];
+const SECTIONS: &[fn(&App, &mut MenuBuilder)] = &[
+    crate::sleep_menu::section,
+    crate::add_files::section,
+    quit_section,
+];
 
 /// 已构建的右键菜单与“菜单项 → 动作”表。
 #[derive(Default)]
@@ -40,6 +46,42 @@ impl ContextMenu {
             .collect()
     }
 
+    /// 某个子菜单的子项标题（e2e 断言菜单结构用）。输入：子菜单标题。输出：子项标题，找不到为空。
+    pub fn submenu_titles(&self, submenu: &str) -> Vec<String> {
+        self.find_submenu(submenu)
+            .map(|sub| {
+                sub.items()
+                    .iter()
+                    .map(|item| match item {
+                        MenuItemKind::MenuItem(i) => i.text(),
+                        MenuItemKind::Submenu(i) => i.text(),
+                        MenuItemKind::Check(i) => i.text(),
+                        MenuItemKind::Icon(i) => i.text(),
+                        MenuItemKind::Predefined(_) => "-".to_string(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 按“子菜单标题 + 子项标题”取动作（e2e 借此“点击”子菜单项）。
+    pub fn submenu_action(&self, submenu: &str, item: &str) -> Option<MenuAction> {
+        self.find_submenu(submenu)?
+            .items()
+            .iter()
+            .find_map(|kind| match kind {
+                MenuItemKind::MenuItem(i) if i.text() == item => self.action_for(i.id()),
+                _ => None,
+            })
+    }
+
+    fn find_submenu(&self, title: &str) -> Option<Submenu> {
+        self.menu.items().into_iter().find_map(|kind| match kind {
+            MenuItemKind::Submenu(s) if s.text() == title => Some(s),
+            _ => None,
+        })
+    }
+
     /// 按菜单项 ID 取动作（e2e 可借此“点击”菜单项）。
     pub fn action_for(&self, id: &MenuId) -> Option<MenuAction> {
         self.actions.get(id).copied()
@@ -60,6 +102,17 @@ impl MenuBuilder {
         self.menu.append(&item).expect("追加菜单项失败");
     }
 
+    /// 追加一个子菜单，子项都可用。输入：子菜单标题、(子项标题, 点击动作) 列表。
+    pub fn submenu(&mut self, title: &str, items: &[(String, MenuAction)]) {
+        let submenu = Submenu::new(title, true);
+        for (item_title, action) in items {
+            let item = MenuItem::new(item_title, true, None);
+            self.actions.insert(item.id().clone(), *action);
+            submenu.append(&item).expect("追加子菜单项失败");
+        }
+        self.menu.append(&submenu).expect("追加子菜单失败");
+    }
+
     /// 追加分隔线。
     pub fn separator(&mut self) {
         self.menu
@@ -70,13 +123,20 @@ impl MenuBuilder {
 
 /// 按分区表构建右键菜单。
 pub fn build(app: &App) -> ContextMenu {
+    build_with(|builder| {
+        for section in SECTIONS {
+            section(app, builder);
+        }
+    })
+}
+
+/// 用自定义内容构建一个独立菜单（如吊栏“＋”按钮菜单）。输入：往写入器里加菜单项的函数。
+pub fn build_with(fill: impl FnOnce(&mut MenuBuilder)) -> ContextMenu {
     let mut builder = MenuBuilder {
         menu: Menu::new(),
         actions: HashMap::new(),
     };
-    for section in SECTIONS {
-        section(app, &mut builder);
-    }
+    fill(&mut builder);
     ContextMenu {
         menu: builder.menu,
         actions: builder.actions,
@@ -86,7 +146,11 @@ pub fn build(app: &App) -> ContextMenu {
 /// 处理菜单点击事件（事件泵调用）。
 pub fn pump_events(app: &mut App) {
     while let Ok(event) = MenuEvent::receiver().try_recv() {
-        if let Some(action) = app.menu.action_for(event.id()) {
+        let action = app
+            .menu
+            .action_for(event.id())
+            .or_else(|| app.add_files.plus_menu_action(event.id()));
+        if let Some(action) = action {
             action(app);
         }
     }

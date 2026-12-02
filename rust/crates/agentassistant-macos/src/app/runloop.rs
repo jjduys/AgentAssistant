@@ -22,6 +22,7 @@ const TICK_HOOKS: &[fn(&mut App)] = &[
     crate::shelf::tick,
     crate::sleep_menu::tick,
     crate::editor::tick,
+    crate::add_files::tick,
     crate::trigger::tick,
 ];
 
