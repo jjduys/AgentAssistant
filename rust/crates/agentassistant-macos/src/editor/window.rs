@@ -38,7 +38,7 @@ define_class!(
         fn window_should_close(&self, sender: &NSWindow) -> bool {
             // 先结束输入法组字，让未提交的文字进入文本。
             sender.makeFirstResponder(None);
-            super::on_should_close(&self.ivars().name)
+            super::on_should_close(&self.ivars().name, sender)
         }
 
         #[unsafe(method(windowDidBecomeKey:))]

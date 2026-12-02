@@ -8,7 +8,7 @@
 //! - [`receive_pasteboard`]：⌘V 与拖入共用的入口（`shelf/drop_canvas.rs` 调用）；
 //! - [`tick`]：事件泵钩子，处理系统“用此应用打开”排队的文件。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
 use agentassistant_core::assistant::{AddReport, PasteContent};
@@ -34,6 +34,8 @@ use crate::dialogs;
 use crate::menu::{self, ContextMenu, MenuAction, MenuBuilder};
 
 thread_local! {
+    /// 退出询问时 App 被占用，已答复 `TerminateLater`，等借用释放后重新检查。
+    static TERMINATE_PENDING: Cell<bool> = const { Cell::new(false) };
     /// 系统“用此应用打开”送来、尚未导入的文件（委托回调只入队，事件泵里再处理，避免重入）。
     static PENDING_OPEN: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
@@ -59,18 +61,13 @@ define_class!(
         }
 
         /// 退出保护：睡眠切换中或有编辑窗口保存失败时取消退出（见 `actions::check_quit`）。
-        /// `with_app` 取不到（⌘Q 之外的重入路径，如右键菜单“退出”已先做过检查）时放行。
+        /// App 正被占用（重入）时不放行：返回 `TerminateLater`，借用释放后重新检查再答复（见 [`terminate_reply`]）。
         #[unsafe(method(applicationShouldTerminate:))]
         fn application_should_terminate(
             &self,
             _sender: &NSApplication,
         ) -> NSApplicationTerminateReply {
-            match with_app(actions::check_quit) {
-                Some(QuitCheck::SleepBusy | QuitCheck::SaveFailed) => {
-                    NSApplicationTerminateReply::TerminateCancel
-                }
-                _ => NSApplicationTerminateReply::TerminateNow,
-            }
+            terminate_reply()
         }
 
         /// 关闭最后一个窗口不退出（附属应用靠菜单栏图标常驻）。
@@ -286,6 +283,57 @@ fn read_content(pasteboard: &NSPasteboard, mtm: MainThreadMarker) -> PasteConten
         tiff_as_png,
         text,
     }
+}
+
+/// 应用委托 `applicationShouldTerminate:` 的决策。输出：系统要求的答复。
+///
+/// 取得 App 就按退出检查：允许 → `TerminateNow`，否则 `TerminateCancel`。
+/// App 正被占用（重入）时绝不直接放行（否则未保存的改动会随退出丢失）：答复 `TerminateLater`，
+/// 并登记延后任务，借用释放后重新检查，再用 `replyToApplicationShouldTerminate` 给出最终答复。
+/// App 已卸载（没有任何东西需要保护）时放行。
+pub fn terminate_reply() -> NSApplicationTerminateReply {
+    match with_app(actions::check_quit) {
+        Some(QuitCheck::Allowed) => NSApplicationTerminateReply::TerminateNow,
+        Some(QuitCheck::SleepBusy | QuitCheck::SaveFailed) => {
+            NSApplicationTerminateReply::TerminateCancel
+        }
+        None if crate::app::app_busy() => {
+            if !TERMINATE_PENDING.get() {
+                TERMINATE_PENDING.set(true);
+                schedule_terminate_retry();
+            }
+            NSApplicationTerminateReply::TerminateLater
+        }
+        None => NSApplicationTerminateReply::TerminateNow,
+    }
+}
+
+/// 重新检查被延后的退出询问。输出：`Some(是否允许退出)` 为已有结论（并清除待决标记），
+/// `None` 为没有待决询问，或 App 仍被占用、需继续等待。不发送答复（由调用方决定，e2e 借此观测结论）。
+pub fn retry_pending_terminate() -> Option<bool> {
+    if !TERMINATE_PENDING.get() {
+        return None;
+    }
+    let verdict = match with_app(actions::check_quit) {
+        Some(check) => check == QuitCheck::Allowed,
+        None if crate::app::app_busy() => return None,
+        None => true,
+    };
+    TERMINATE_PENDING.set(false);
+    Some(verdict)
+}
+
+/// 登记延后任务：借用释放后重新检查，有结论就答复系统；仍被占用则继续等下个周期。
+fn schedule_terminate_retry() {
+    crate::app::defer(|| match retry_pending_terminate() {
+        Some(allowed) => {
+            if let Some(mtm) = MainThreadMarker::new() {
+                NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(allowed);
+            }
+        }
+        None if TERMINATE_PENDING.get() => schedule_terminate_retry(),
+        None => {}
+    });
 }
 
 /// 系统“用此应用打开”：把文件排进队列，由事件泵导入。

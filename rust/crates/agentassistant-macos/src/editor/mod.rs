@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use agentassistant_core::assistant::OpenTarget;
 use agentassistant_core::Assistant;
 use objc2::rc::Retained;
-use objc2::MainThreadMarker;
+use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{NSApplication, NSColor, NSImageView, NSTextField, NSTextView, NSWindow};
 use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle, NSString};
 
@@ -316,8 +316,10 @@ pub(crate) fn request_reload(app: &mut App) {
 // ───────────────────────────── 窗口事件（窗口代理调用）─────────────────────────────
 
 /// 窗口将要关闭：先强制保存；失败则提示并拦下关闭。
-pub(crate) fn on_should_close(name: &str) -> bool {
-    with_app(|app| {
+/// App 正被占用（重入）时不放行（未保存的改动可能丢失）：拦下本次关闭，借用释放后再对该窗口
+/// 发一次关闭请求，由正常保护逻辑处理。输入：文件名与该窗口。输出：是否允许关闭。
+pub(crate) fn on_should_close(name: &str, window: &NSWindow) -> bool {
+    let checked = with_app(|app| {
         let Some(entry) = app.editors.windows.get_mut(name) else {
             return true;
         };
@@ -327,8 +329,16 @@ pub(crate) fn on_should_close(name: &str) -> bool {
             dialogs::show_error(app.mtm, CLOSE_BLOCKED);
             false
         }
-    })
-    .unwrap_or(true)
+    });
+    match checked {
+        Some(allowed) => allowed,
+        None if crate::app::app_busy() => {
+            let window = window.retain();
+            crate::app::defer(move || window.performClose(None));
+            false
+        }
+        None => true,
+    }
 }
 
 /// 窗口成为前台：记录访问。

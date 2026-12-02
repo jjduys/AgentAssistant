@@ -59,7 +59,7 @@ pub fn check_quit(app: &mut App) -> QuitCheck {
 }
 
 /// 退出应用（右键菜单“退出 AgentAssistant”）：先做退出检查，通过才请求系统退出。
-/// （系统退出会再次询问应用委托，那时 App 正被占用，委托按“放行”处理，所以检查只在这里做一次。）
+/// （系统退出会再次询问应用委托，那时 App 正被占用，委托答复 TerminateLater，借用释放后重检再答复系统。）
 pub fn quit(app: &mut App) {
     if check_quit(app) == QuitCheck::Allowed {
         NSApplication::sharedApplication(app.mtm).terminate(None);

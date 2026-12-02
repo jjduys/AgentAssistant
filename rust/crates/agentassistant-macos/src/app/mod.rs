@@ -222,6 +222,29 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     })
 }
 
+/// App 当前是否正被占用（重入）。区别于“尚未安装/已卸载”：占用只是暂时的，调用方应稍后重试。
+pub fn app_busy() -> bool {
+    APP.with(|cell| cell.try_borrow_mut().is_err())
+}
+
+thread_local! {
+    static DEFERRED: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 登记一件“借用释放后再做”的事：事件泵定时器在 `with_app` 返回（App 不再被占用）后执行，
+/// 用于在 App 被占用时无法立即完成、又不能直接放行的保护性操作（退出、关闭窗口）。
+pub fn defer(job: impl FnOnce() + 'static) {
+    DEFERRED.with(|queue| queue.borrow_mut().push(Box::new(job)));
+}
+
+/// 执行已登记的延后任务（任务可再次 `defer` 自己，留到下个周期）。事件泵在 App 借用之外调用。
+pub fn run_deferred() {
+    let jobs = DEFERRED.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
+    for job in jobs {
+        job();
+    }
+}
+
 /// 装配完成后按启动参数收尾：`--show` 启动即展开吊栏。输入：启动参数。
 pub fn apply_launch_options(opts: &LaunchOptions) {
     if opts.show {

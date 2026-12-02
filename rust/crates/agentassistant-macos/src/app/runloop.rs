@@ -45,6 +45,8 @@ define_class!(
                     hook(app);
                 }
             });
+            // App 已释放：执行被占用时延后的保护性操作（退出重检、窗口关闭重试）。
+            super::run_deferred();
         }
     }
 

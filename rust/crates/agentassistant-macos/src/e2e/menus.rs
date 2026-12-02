@@ -7,9 +7,12 @@
 
 use std::os::unix::fs::PermissionsExt;
 
-use objc2_app_kit::{NSApplication, NSApplicationDelegate, NSApplicationTerminateReply};
+use objc2_app_kit::{
+    NSApplication, NSApplicationDelegate, NSApplicationTerminateReply, NSWindowDelegate,
+};
 
 use super::{ensure, E2e, E2eResult};
+use crate::add_files;
 use crate::app::{self, actions};
 use crate::dialogs;
 use crate::editor;
@@ -29,6 +32,8 @@ pub fn run(e: &mut E2e) -> E2eResult {
     about_text(e)?;
     quit_protection_sleep_busy(e)?;
     quit_protection_save_failure(e)?;
+    busy_borrow_terminate(e)?;
+    busy_borrow_close(e)?;
     window_lifecycle(e)?;
     show_option(e)?;
     Ok(())
@@ -347,5 +352,145 @@ fn show_option(e: &E2e) -> E2eResult {
         "--show 应让吊栏展开"
     );
     e.app(actions::hide_shelf);
+    Ok(())
+}
+
+/// App 正被占用（重入）时询问退出：不得直接放行（审查 M3）。保存失败时，借用释放后的重试结果必须是取消。
+fn busy_borrow_terminate(e: &E2e) -> E2eResult {
+    e.clear_files()?;
+    e.seed_file("busy.txt", "原文")?;
+    e.app(|app| editor::open_file(app, "busy.txt"));
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.has_window("busy.txt")),
+        "应打开 busy.txt 的编辑窗口"
+    );
+    let dir = e.root().files_dir();
+    let set_mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode));
+    let result = busy_borrow_terminate_steps(e, &set_mode);
+    let _ = set_mode(0o755);
+    if let Some(window) = e.app(|app| app.editors.window("busy.txt")) {
+        window.performClose(None);
+        e.wait_until(2.0, |app| !app.editors.has_window("busy.txt"));
+    }
+    result
+}
+
+fn busy_borrow_terminate_steps(
+    e: &E2e,
+    set_mode: &dyn Fn(u32) -> std::io::Result<()>,
+) -> E2eResult {
+    set_mode(0o555).map_err(|err| err.to_string())?;
+    let view = e
+        .app(|app| app.editors.text_view("busy.txt"))
+        .ok_or("busy.txt 应有文本窗口")?;
+    view.setString(&objc2_foundation::NSString::from_str("改了但存不下"));
+    view.didChangeText();
+    let _ = dialogs::take_recorded();
+
+    // 借用被占用时询问：不能直接放行（否则未保存的改动会随退出丢失）。
+    let reply = e.app(|_| ask_terminate(e));
+    ensure!(
+        reply != NSApplicationTerminateReply::TerminateNow,
+        "App 被占用时不应直接允许退出，实际 {reply:?}"
+    );
+    // 借用释放后按正常保护逻辑重检：保存失败 → 取消并提示（此处不 spin，免得延后任务抢先答复系统）。
+    ensure!(
+        add_files::retry_pending_terminate() == Some(false),
+        "借用释放后重检：保存失败应取消退出"
+    );
+    ensure!(
+        dialogs::take_recorded().contains(&"有文件保存失败，已取消退出。".to_string()),
+        "应提示“有文件保存失败，已取消退出。”"
+    );
+    ensure!(
+        e.app(|app| app.editors.has_window("busy.txt")),
+        "取消退出后窗口应保留"
+    );
+    // 可写后再次在被占用时询问：重检通过（并已保存）。
+    set_mode(0o755).map_err(|err| err.to_string())?;
+    let reply = e.app(|_| ask_terminate(e));
+    ensure!(
+        reply == NSApplicationTerminateReply::TerminateLater,
+        "App 被占用时应答复 TerminateLater，实际 {reply:?}"
+    );
+    ensure!(
+        add_files::retry_pending_terminate() == Some(true),
+        "借用释放后重检：可写时应允许退出"
+    );
+    ensure!(
+        add_files::retry_pending_terminate().is_none(),
+        "结论给出后不应再有待决询问"
+    );
+    let saved = std::fs::read_to_string(e.root().files_dir().join("busy.txt"))
+        .map_err(|err| err.to_string())?;
+    ensure!(saved == "改了但存不下", "重检应强制保存，实际 {saved:?}");
+    Ok(())
+}
+
+/// App 正被占用（重入）时关闭编辑窗口：不得直接放行（审查 M3），随后在借用释放后按正常保护逻辑重试。
+fn busy_borrow_close(e: &E2e) -> E2eResult {
+    e.clear_files()?;
+    e.seed_file("busy-close.txt", "原文")?;
+    e.app(|app| editor::open_file(app, "busy-close.txt"));
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.has_window("busy-close.txt")),
+        "应打开 busy-close.txt 的编辑窗口"
+    );
+    let window = e
+        .app(|app| app.editors.window("busy-close.txt"))
+        .ok_or("应有窗口")?;
+    let delegate = window.delegate().ok_or("编辑窗口应有代理")?;
+    let allowed = e.app(|_| delegate.windowShouldClose(&window));
+    ensure!(!allowed, "App 被占用时关闭窗口不应直接放行");
+    ensure!(
+        e.wait_until(2.0, |app| !app.editors.has_window("busy-close.txt")),
+        "借用释放后应按正常保护逻辑重试并关闭窗口"
+    );
+
+    // 保存失败时：被占用时拦下，借用释放后重试仍被保护逻辑拦下（窗口保留并提示）。
+    e.seed_file("busy-close2.txt", "原文")?;
+    e.app(|app| editor::open_file(app, "busy-close2.txt"));
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.has_window("busy-close2.txt")),
+        "应打开 busy-close2.txt 的编辑窗口"
+    );
+    let dir = e.root().files_dir();
+    let set_mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode));
+    let result = busy_close_save_failure(e, &set_mode);
+    let _ = set_mode(0o755);
+    if let Some(window) = e.app(|app| app.editors.window("busy-close2.txt")) {
+        window.performClose(None);
+        e.wait_until(2.0, |app| !app.editors.has_window("busy-close2.txt"));
+    }
+    result
+}
+
+fn busy_close_save_failure(e: &E2e, set_mode: &dyn Fn(u32) -> std::io::Result<()>) -> E2eResult {
+    set_mode(0o555).map_err(|err| err.to_string())?;
+    let view = e
+        .app(|app| app.editors.text_view("busy-close2.txt"))
+        .ok_or("应有文本窗口")?;
+    view.setString(&objc2_foundation::NSString::from_str("改了但存不下"));
+    view.didChangeText();
+    let _ = dialogs::take_recorded();
+    let window = e
+        .app(|app| app.editors.window("busy-close2.txt"))
+        .ok_or("应有窗口")?;
+    let delegate = window.delegate().ok_or("编辑窗口应有代理")?;
+    ensure!(
+        !e.app(|_| delegate.windowShouldClose(&window)),
+        "App 被占用时关闭窗口不应直接放行"
+    );
+    e.spin(0.4);
+    ensure!(
+        e.app(|app| app.editors.has_window("busy-close2.txt")),
+        "借用释放后重试：保存失败时窗口应保留"
+    );
+    ensure!(
+        dialogs::take_recorded().contains(
+            &"文件尚未保存，窗口将保留。请检查存储目录和可用空间，然后重试。".to_string()
+        ),
+        "借用释放后重试应走正常保护逻辑并提示"
+    );
     Ok(())
 }
