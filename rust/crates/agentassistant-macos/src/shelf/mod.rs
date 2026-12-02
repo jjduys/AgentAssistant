@@ -6,7 +6,9 @@
 //! 鼠标停在左右边缘自动滚动，空吊栏显示空态文案，可见时每 2 秒按签名刷新（内容不变不重建）。
 //! 03 接粘贴/拖入；04 接卡片点击/拖出/移出；05 接触发角、自动收起与外部点击。卡片视图在 `card.rs`。
 
+mod add_button;
 mod card;
+mod drop_canvas;
 
 use std::time::{Duration, Instant};
 
@@ -21,7 +23,9 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use crate::app::App;
+use add_button::AddButton;
 use card::Card;
+use drop_canvas::DropCanvas;
 
 /// 可见时刷新卡片的间隔（用户故事 18）。
 const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
@@ -113,6 +117,8 @@ pub struct Shelf {
     older_label: Retained<NSTextField>,
     newer_label: Retained<NSTextField>,
     empty_label: Retained<NSTextField>,
+    /// 右侧“＋”添加按钮（任务单 03）。
+    add_button: AddButton,
     cards: Vec<Card>,
     /// 上次重建所用的核心签名。
     signature: Option<String>,
@@ -151,7 +157,7 @@ impl Shelf {
         panel.setBackgroundColor(Some(&NSColor::clearColor()));
         panel.setHasShadow(false);
 
-        let canvas = NSView::initWithFrame(mtm.alloc::<NSView>(), frame);
+        let canvas = DropCanvas::new(mtm, frame).into_super();
         panel.setContentView(Some(&canvas));
 
         let scroll = NSScrollView::initWithFrame(mtm.alloc::<NSScrollView>(), NSRect::ZERO);
@@ -178,6 +184,8 @@ impl Shelf {
         empty_label.setHidden(true);
         canvas.addSubview(&empty_label);
 
+        let add_button = AddButton::new(mtm, &canvas);
+
         Self {
             mtm,
             panel,
@@ -187,6 +195,7 @@ impl Shelf {
             older_label,
             newer_label,
             empty_label,
+            add_button,
             cards: Vec::new(),
             signature: None,
             rebuilds: 0,
@@ -207,6 +216,8 @@ impl Shelf {
             .setFrame(NSRect::new(NSPoint::ZERO, ns_rect(frame).size));
         self.rebuild(view);
         self.panel.orderFrontRegardless();
+        // 非激活面板成为 key 窗口不会激活本应用，但能接收 ⌘V（任务单 03）。
+        self.panel.makeKeyWindow();
         self.last_refresh = Instant::now();
     }
 
@@ -339,6 +350,8 @@ impl Shelf {
             NSSize::new(canvas.width, 16.0),
         ));
         self.empty_label.setHidden(total != 0);
+        self.add_button
+            .layout(canvas, height, STRIP_MARGIN_Y);
         self.update_fold_labels();
     }
 
@@ -388,6 +401,11 @@ impl Shelf {
             self.empty_label.stringValue().to_string(),
             self.empty_label.isHidden(),
         )
+    }
+
+    /// “＋”添加按钮在吊栏画布中的位置与大小（e2e 用）。
+    pub fn add_button_frame(&self) -> Rect {
+        core_rect(self.add_button.frame())
     }
 
     /// 面板当前窗口位置。

@@ -9,6 +9,7 @@
 //! 再在 [`SCENARIOS`] 末尾追加一行。场景共享同一个 App 与数据根，结束前应恢复吊栏收起等可见状态；
 //! 需要干净存储目录时调用 [`E2e::clear_files`]。
 
+mod add_files;
 mod shelf_cards;
 mod skeleton;
 mod sleep;
@@ -48,6 +49,7 @@ const SCENARIOS: &[Scenario] = &[
     ("骨架与示踪弹", skeleton::run),
     ("永不睡眠", sleep::run),
     ("吊栏卡片", shelf_cards::run),
+    ("添加文件", add_files::run),
 ];
 
 /// 整体超时。

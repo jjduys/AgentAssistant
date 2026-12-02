@@ -113,7 +113,7 @@ impl App {
             menu: ContextMenu::default(),
             hotkeys,
             ticker: None,
-            add_files: Default::default(),
+            add_files: add_files::AddFiles::new(mtm),
             editors: Default::default(),
             trigger: Default::default(),
             sleep_menu: Default::default(),
