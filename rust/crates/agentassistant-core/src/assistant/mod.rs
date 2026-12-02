@@ -22,6 +22,9 @@ mod trigger;
 
 pub use crate::clipboard::{ClipboardEntry, ClipboardSnapshot};
 pub use documents::OpenTarget;
+pub use settings::{
+    SHORTCUT_CONFLICT_MESSAGE, SHORTCUT_INVALID_MESSAGE, SHORTCUT_TAKEN_MESSAGE,
+};
 pub use files::{AddReport, PasteContent, NOTHING_TO_ADD_MESSAGE};
 pub use trigger::{PointerSample, ShelfSignal};
 
@@ -44,7 +47,6 @@ pub struct Assistant {
     pub(crate) root: DataRoot,
     #[allow(dead_code)] // 由后续任务（02 起）读取
     pub(crate) ports: Ports,
-    #[allow(dead_code)] // 任务单 08 接入
     pub(crate) settings: conf::SettingsState,
     pub(crate) store: store::Store,
     #[allow(dead_code)] // 任务单 02/05 接入
@@ -73,7 +75,7 @@ impl Assistant {
         let clipboard = clip::ClipboardHistory::open(&ctx)?;
         let screenshot = shot::ScreenshotReceiver::open(&ctx)?;
         let sleep = power::SleepController::open(&ctx)?;
-        Ok(Self {
+        let mut assistant = Self {
             root,
             ports,
             settings,
@@ -82,7 +84,10 @@ impl Assistant {
             clipboard,
             screenshot,
             sleep,
-        })
+        };
+        // 把已加载的设置（触发角、保留天数、记录开关）下发给各功能。
+        assistant.sync_loaded_settings();
+        Ok(assistant)
     }
 
     /// 当前数据根。

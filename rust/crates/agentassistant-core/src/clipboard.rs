@@ -478,7 +478,11 @@ impl ClipboardHistory {
     }
 
     /// 打开或关闭记录。
+    /// 由关到开时基线重新开始（等价于原版重建监视器：开启时已在剪贴板里的内容不记录）。
     pub fn set_records(&mut self, on: bool) {
+        if on && !self.records {
+            self.baseline = None;
+        }
         self.records = on;
     }
 

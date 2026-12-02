@@ -85,6 +85,21 @@ impl TriggerCorner {
         TriggerCorner::BottomRight,
     ];
 
+    /// settings.json 里的原始值（与 Swift 版枚举 rawValue 一致）。
+    pub fn raw_value(self) -> &'static str {
+        match self {
+            TriggerCorner::TopLeft => "topLeft",
+            TriggerCorner::TopRight => "topRight",
+            TriggerCorner::BottomLeft => "bottomLeft",
+            TriggerCorner::BottomRight => "bottomRight",
+        }
+    }
+
+    /// 由 settings.json 的原始值还原；未知值返回 `None`。
+    pub fn from_raw_value(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.raw_value() == raw)
+    }
+
     /// 用户可见名称。
     pub fn title(self) -> &'static str {
         match self {
