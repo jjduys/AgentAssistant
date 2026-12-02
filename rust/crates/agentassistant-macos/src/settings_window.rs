@@ -27,7 +27,6 @@ use objc2_app_kit::{
 use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 
 use crate::app::{actions, with_app, App};
-use crate::menu::MenuBuilder;
 use crate::trigger::TriggerBlock;
 
 /// 窗口内容尺寸（点）。
@@ -299,12 +298,6 @@ pub fn open(app: &mut App) {
 #[allow(deprecated)] // `activate()` 需要 macOS 14，最低支持 13
 fn activate_app(mtm: MainThreadMarker) {
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
-}
-
-/// 右键菜单分区：设置…，后接分隔线（任务单 10 整理菜单顺序时再调整位置）。
-pub fn section(_app: &App, menu: &mut MenuBuilder) {
-    menu.item("设置…", true, open);
-    menu.separator();
 }
 
 /// 事件泵钩子：释放上个周期关闭的窗口；窗口被用户点关闭按钮关掉时补做收尾。

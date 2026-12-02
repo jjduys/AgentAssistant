@@ -33,7 +33,6 @@ const KEY_ESCAPE: u16 = 53;
 
 /// 吊栏以外会阻止触发角展开（或暂停自动收起）的外壳状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // `About` 由任务单 10 接线
 pub enum TriggerBlock {
     /// 设置窗口可见：阻止触发角展开。
     Settings,

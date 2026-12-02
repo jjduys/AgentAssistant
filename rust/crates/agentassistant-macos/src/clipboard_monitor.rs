@@ -18,8 +18,6 @@ use objc2_app_kit::{NSApplication, NSPasteboard, NSPasteboardTypeString, NSWorks
 
 use crate::app::App;
 use crate::dialogs;
-use crate::hotkeys::HotkeyRole;
-use crate::menu::MenuBuilder;
 
 /// 轮询间隔。
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -158,15 +156,4 @@ pub fn open_history(app: &mut App) {
         }
         Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
     }
-}
-
-/// 右键菜单分区：打开剪贴板历史（快捷键后缀与不可用提示见 `Hotkeys::menu_suffix`）。
-/// 原版把它与“展开/收起”“打开最近访问文件”排成一组，任务单 10 整理菜单顺序时再合并。
-pub fn section(app: &App, menu: &mut MenuBuilder) {
-    let title = format!(
-        "打开剪贴板历史{}",
-        app.hotkeys.menu_suffix(HotkeyRole::Clipboard)
-    );
-    menu.item(&title, true, open_history);
-    menu.separator();
 }

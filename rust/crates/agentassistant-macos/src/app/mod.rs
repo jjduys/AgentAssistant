@@ -21,7 +21,7 @@ use agentassistant_core::{Assistant, DataRoot, Ports};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 
-use crate::hotkeys::{HotkeyPlan, Hotkeys};
+use crate::hotkeys::{HotkeyPlan, HotkeyRole, Hotkeys};
 use crate::launch::LaunchOptions;
 use crate::menu::ContextMenu;
 use crate::shelf::Shelf;
@@ -106,9 +106,8 @@ pub struct App {
     pub settings_window: settings_window::SettingsWindow,
     #[allow(dead_code)] // 任务单 09
     pub screenshots: screenshot_source::ScreenshotSource,
-    #[allow(dead_code)] // 任务单 10
+    #[allow(dead_code)] // 关于窗口目前无外壳状态，字段留作接线位
     pub about: about::About,
-    #[allow(dead_code)] // 任务单 10
     pub main_menu: main_menu::MainMenu,
 }
 
@@ -143,6 +142,7 @@ impl App {
             about: Default::default(),
             main_menu: Default::default(),
         };
+        app.main_menu.install();
         app.tray = Some(Tray::new()?);
         app.refresh_menu();
         app.ticker = Some(runloop::Ticker::start(mtm));
@@ -162,9 +162,29 @@ impl App {
     /// 按当前状态重建右键菜单并挂到菜单栏图标上（每次右键弹出前调用）。
     pub fn refresh_menu(&mut self) {
         self.menu = crate::menu::build(self);
+        // 永不睡眠状态行（顶层第 0 项）的提示文字：muda 无 tooltip 接口，直接设给 NSMenuItem。
+        self.menu
+            .set_tooltip_at(0, &self.assistant.sleep_status_tooltip());
         if let Some(tray) = &self.tray {
             tray.set_menu(&self.menu);
+            tray.set_tooltip(&self.tray_tooltip());
         }
+    }
+
+    /// 菜单栏图标提示（原版 `App.swift:227-230`）：触发角与三个快捷键；任一快捷键不可用时追加提示。
+    pub fn tray_tooltip(&self) -> String {
+        let s = self.assistant.settings();
+        let failed = [HotkeyRole::Shelf, HotkeyRole::Latest, HotkeyRole::Clipboard]
+            .iter()
+            .any(|role| !self.hotkeys.is_registered(*role));
+        format!(
+            "AgentAssistant · {}展开 · {} 展开 / 收起 · {} 打开最近文件 · {} 剪贴板历史 · 右键设置{}",
+            s.trigger_corner.title(),
+            s.shelf_shortcut.display(),
+            s.latest_shortcut.display(),
+            s.clipboard_shortcut.display(),
+            if failed { "（快捷键不可用，详情见关于）" } else { "" }
+        )
     }
 }
 
@@ -197,6 +217,13 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     })
 }
 
+/// 装配完成后按启动参数收尾：`--show` 启动即展开吊栏。输入：启动参数。
+pub fn apply_launch_options(opts: &LaunchOptions) {
+    if opts.show {
+        with_app(actions::show_shelf);
+    }
+}
+
 /// 普通模式入口：附属应用（无 Dock 图标），装配后进入 AppKit 主循环。
 pub fn run(opts: LaunchOptions) -> ExitCode {
     let Some(mtm) = MainThreadMarker::new() else {
@@ -218,9 +245,7 @@ pub fn run(opts: LaunchOptions) -> ExitCode {
         }
     };
     install(app);
-    if opts.show {
-        with_app(actions::show_shelf);
-    }
+    apply_launch_options(&opts);
     nsapp.run();
     ExitCode::SUCCESS
 }

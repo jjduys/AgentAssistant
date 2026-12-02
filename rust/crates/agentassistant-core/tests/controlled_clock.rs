@@ -52,3 +52,15 @@ fn utc_offset_comes_from_inner_clock() {
     inner.set_utc_offset_secs(8 * 3600);
     assert_eq!(clock.utc_offset_secs(clock.now()), 8 * 3600);
 }
+
+#[test]
+fn realign_returns_to_inner_clock_even_when_ahead_or_frozen() {
+    let (inner, clock) = fixture();
+    clock.freeze();
+    clock.advance(Duration::from_secs(30));
+    assert!(clock.now() > inner.now(), "推进后应领先内层时钟");
+    clock.realign();
+    assert_eq!(clock.now(), inner.now(), "对齐后读数应等于内层时钟");
+    inner.advance(Duration::from_secs(2));
+    assert_eq!(clock.now(), inner.now(), "对齐后应继续跟随内层时钟运行");
+}

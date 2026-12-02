@@ -21,14 +21,15 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationDelegate, NSApplicationDelegateReply, NSBitmapImageFileType,
-    NSBitmapImageRep, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeFileURL,
-    NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF,
+    NSApplication, NSApplicationDelegate, NSApplicationDelegateReply, NSApplicationTerminateReply,
+    NSBitmapImageFileType, NSBitmapImageRep, NSModalResponseOK, NSOpenPanel, NSPasteboard,
+    NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSObject, NSObjectProtocol, NSString, NSURL};
 use tray_icon::menu::MenuId;
 
-use crate::app::{actions, App};
+use crate::app::actions::QuitCheck;
+use crate::app::{actions, with_app, App};
 use crate::dialogs;
 use crate::menu::{self, ContextMenu, MenuAction, MenuBuilder};
 
@@ -38,7 +39,7 @@ thread_local! {
 }
 
 define_class!(
-    /// 应用委托：只实现“用此应用打开”（`application:openFiles:`），按导入处理。
+    /// 应用委托：“用此应用打开”（`application:openFiles:`，按导入处理）、退出保护、关闭最后窗口不退出、Reopen 展开吊栏。
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "AgentAssistantRSOpenFilesDelegate"]
@@ -55,6 +56,41 @@ define_class!(
                 .collect();
             queue_open_files(paths);
             sender.replyToOpenOrPrint(NSApplicationDelegateReply::Success);
+        }
+
+        /// 退出保护：睡眠切换中或有编辑窗口保存失败时取消退出（见 `actions::check_quit`）。
+        /// `with_app` 取不到（⌘Q 之外的重入路径，如右键菜单“退出”已先做过检查）时放行。
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn application_should_terminate(
+            &self,
+            _sender: &NSApplication,
+        ) -> NSApplicationTerminateReply {
+            match with_app(actions::check_quit) {
+                Some(QuitCheck::SleepBusy | QuitCheck::SaveFailed) => {
+                    NSApplicationTerminateReply::TerminateCancel
+                }
+                _ => NSApplicationTerminateReply::TerminateNow,
+            }
+        }
+
+        /// 关闭最后一个窗口不退出（附属应用靠菜单栏图标常驻）。
+        #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
+        fn application_should_terminate_after_last_window_closed(
+            &self,
+            _sender: &NSApplication,
+        ) -> bool {
+            false
+        }
+
+        /// 再次启动已运行的应用（Reopen）：展开吊栏。
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn application_should_handle_reopen(
+            &self,
+            _sender: &NSApplication,
+            _has_visible: bool,
+        ) -> bool {
+            with_app(actions::show_shelf);
+            true
         }
     }
 );
@@ -156,8 +192,8 @@ pub fn create_document(app: &mut App, ext: &str) {
     }
 }
 
-/// 菜单动作“导入文件…”：多选导入面板，提示“文件会复制到 AgentAssistant，原文件保留。”。
-fn choose_files(app: &mut App) {
+/// 菜单动作“导入文件…”（右键菜单、主菜单 ⌘O、吊栏“＋”菜单共用）：多选导入面板，提示“文件会复制到 AgentAssistant，原文件保留。”。
+pub fn choose_files(app: &mut App) {
     actions::hide_shelf(app);
     NSApplication::sharedApplication(app.mtm).activate();
     let panel = NSOpenPanel::openPanel(app.mtm);

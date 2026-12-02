@@ -214,6 +214,11 @@ impl Shelf {
         self.panel.isVisible()
     }
 
+    /// 吊栏面板是否声明可成为 key 窗口（e2e 在锁屏时的降级断言）。
+    pub fn can_become_key(&self) -> bool {
+        self.panel.canBecomeKeyWindow()
+    }
+
     /// 吊栏面板是否为 key 窗口（能接收 ⌘V、Esc）。
     pub fn is_key(&self) -> bool {
         self.panel.isKeyWindow()

@@ -15,7 +15,7 @@ use crate::menu::ContextMenu;
 
 /// 菜单栏图标边长（点）。
 const ICON_SIZE: u32 = 22;
-/// 无障碍与悬停提示（沿用原版 `BrandIcon.swift` 的描述）。
+/// 创建时的初始悬停提示（沿用原版 `BrandIcon.swift` 的描述）；装配完成后由 `App::refresh_menu` 换成带快捷键的完整提示。
 const TOOLTIP: &str = "AgentAssistant 智能体助手";
 
 /// 菜单栏图标句柄；析构时从菜单栏移除。
@@ -33,6 +33,11 @@ impl Tray {
             .build()
             .map_err(|e| format!("无法创建菜单栏图标：{e}"))?;
         Ok(Self { icon })
+    }
+
+    /// 更新悬停提示。
+    pub fn set_tooltip(&self, tooltip: &str) {
+        let _ = self.icon.set_tooltip(Some(tooltip));
     }
 
     /// 替换右键菜单。

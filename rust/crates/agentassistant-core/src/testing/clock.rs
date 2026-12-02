@@ -101,6 +101,16 @@ impl ControlledClock {
         };
     }
 
+    /// 对齐回内层（真实）时钟并继续跟随运行：丢弃此前所有冻结与推进的偏移（读数可能因此回退）。
+    /// 外壳 e2e 在每个场景开始前调用，消除场景之间的时钟顺序依赖。
+    pub fn realign(&self) {
+        let now = self.inner.now();
+        *self.state.lock().unwrap() = ClockState::Running {
+            anchor: now,
+            inner_anchor: now,
+        };
+    }
+
     /// 向后推进给定时长（冻结与运行状态均可）。
     pub fn advance(&self, by: Duration) {
         match &mut *self.state.lock().unwrap() {

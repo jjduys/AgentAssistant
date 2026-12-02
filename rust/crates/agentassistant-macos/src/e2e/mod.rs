@@ -11,6 +11,7 @@
 
 mod add_files;
 mod clipboard;
+mod menus;
 mod open_edit;
 mod screenshot;
 mod settings;
@@ -63,15 +64,16 @@ type Scenario = (&'static str, fn(&mut E2e) -> E2eResult);
 const SCENARIOS: &[Scenario] = &[
     ("骨架与示踪弹", skeleton::run),
     ("永不睡眠", sleep::run),
-    // 截图接收必须排在会推进受控时钟的场景（吊栏卡片、触发角）之前：它们让时钟领先真实时间，
-    // 而截图文件的创建时间取自真实文件系统，领先后会被当作会话开始之前的文件。
-    ("截图接收", screenshot::run),
     ("吊栏卡片", shelf_cards::run),
     ("打开编辑拖出移出", open_edit::run),
     ("添加文件", add_files::run),
     ("剪贴板历史", clipboard::run),
     ("触发角与自动收起", trigger::run),
+    // 截图接收故意排在会推进受控时钟的场景之后：每个场景开始前时钟都会对齐回真实时间，
+    // 场景顺序不应影响结果（此前它必须排在吊栏卡片之前）。
+    ("截图接收", screenshot::run),
     ("设置窗口", settings::run),
+    ("菜单、关于、退出保护", menus::run),
 ];
 
 /// 整体超时。
@@ -169,6 +171,28 @@ impl E2e {
     /// 但系统前台应用不变、也不发激活通知，并不是激活。
     pub fn activated_since(&self, mark: ActivationMark) -> bool {
         NSRunningApplication::currentApplication().isActive() || self.activations.get() > mark.0
+    }
+
+    /// 登录会话的屏幕当前是否锁定（`ioreg` 里的 `CGSSessionScreenIsLocked`）。
+    ///
+    /// 锁屏时窗口服务器不让任何窗口成为 key 窗口，依赖“成为 key”的断言要降级（只验证面板声明了
+    /// `canBecomeKeyWindow` 且已请求）；解锁后才做完整断言。读取失败按“未锁定”处理。
+    pub fn screen_locked(&self) -> bool {
+        let Ok(output) = std::process::Command::new("ioreg")
+            .args(["-n", "Root", "-d1", "-a"])
+            .output()
+        else {
+            return false;
+        };
+        let text = String::from_utf8_lossy(&output.stdout);
+        text.split("CGSSessionScreenIsLocked")
+            .nth(1)
+            .is_some_and(|rest| {
+                rest.chars()
+                    .take(40)
+                    .collect::<String>()
+                    .contains("<true/>")
+            })
     }
 
     /// 冻结受控时钟：之后核心读到的时间只随 [`E2e::advance_clock`] 前进，不受机器负载影响。
@@ -272,6 +296,8 @@ fn run_scenarios(root: DataRoot) -> Result<(), String> {
     ctx.spin(0.2);
     let mut result = Ok(());
     for (name, scenario) in SCENARIOS {
+        // 每个场景从真实时间起步，消除场景间的受控时钟顺序依赖。
+        ctx.clock.realign();
         let outcome = panic::catch_unwind(AssertUnwindSafe(|| scenario(&mut ctx)))
             .unwrap_or_else(|panic| Err(format!("panic: {}", panic_message(&panic))));
         match outcome {
