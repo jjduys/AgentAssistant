@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agentassistant_core::screenshot::{SessionRequest, CAPTURE_APPLICATIONS};
+#[cfg(feature = "e2e")]
 use agentassistant_core::DataRoot;
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -34,6 +35,7 @@ const SYSTEM_SCAN_INTERVAL: Duration = Duration::from_millis(400);
 /// 隔离目录模式的扫描间隔（让 e2e 不必久等）。
 const ISOLATED_SCAN_INTERVAL: Duration = Duration::from_millis(100);
 
+#[cfg(feature = "e2e")]
 /// e2e 隔离模式下监视的截图目录（位于隔离数据根下、存储目录之外）。
 pub fn e2e_watch_dir(root: &DataRoot) -> std::path::PathBuf {
     root.path().join("ScreenshotsIn")

@@ -14,7 +14,8 @@ pub struct LaunchOptions {
     pub data_dir: Option<PathBuf>,
     /// `--show`：启动完成即展开吊栏。
     pub show: bool,
-    /// `--e2e`：运行端到端测试后退出。
+    /// `--e2e`：运行端到端测试后退出。只在 `e2e` feature 构建里存在；正式构建忽略该参数。
+    #[cfg(feature = "e2e")]
     pub e2e: bool,
 }
 
@@ -32,7 +33,9 @@ impl LaunchOptions {
                 opts.data_dir = Some(PathBuf::from(value));
             } else if text == "--show" {
                 opts.show = true;
-            } else if text == "--e2e" {
+            }
+            #[cfg(feature = "e2e")]
+            if text == "--e2e" {
                 opts.e2e = true;
             }
         }

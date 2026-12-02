@@ -246,6 +246,17 @@ impl E2e {
     }
 }
 
+/// 路径是否位于系统临时目录之下（按真实路径比较，防止用符号链接或 `..` 绕过）。
+fn is_under_temp_dir(path: &std::path::Path) -> bool {
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+    [std::env::temp_dir(), PathBuf::from("/private/tmp")]
+        .iter()
+        .filter_map(|base| base.canonicalize().ok())
+        .any(|base| real.starts_with(base))
+}
+
 /// `--e2e` 入口。输入：启动参数。输出：进程退出码（0 通过、1 失败）。
 pub fn main(opts: LaunchOptions) -> ExitCode {
     std::thread::spawn(|| {
@@ -258,6 +269,16 @@ pub fn main(opts: LaunchOptions) -> ExitCode {
     });
 
     // 隔离数据根：显式 --data-dir，否则新建临时目录（结束时删除）。
+    // 场景会直接删除存储目录里的文件（`clear_files`），所以显式 --data-dir 必须在系统临时目录之下。
+    if let Some(dir) = &opts.data_dir {
+        if !is_under_temp_dir(dir) {
+            println!(
+                "AgentAssistantRS e2e: FAIL: --data-dir 必须位于系统临时目录之下（e2e 会删除其中的文件），实际 {}",
+                dir.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    }
     let temp = opts.data_dir.is_none().then(|| TempDir::new("e2e"));
     let root_path: PathBuf = match (&opts.data_dir, &temp) {
         (Some(dir), _) => dir.clone(),

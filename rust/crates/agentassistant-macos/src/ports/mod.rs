@@ -8,6 +8,7 @@ mod image;
 mod screenshot_env;
 mod trash;
 
+#[cfg(feature = "e2e")]
 pub use command::e2e_power;
 
 use std::rc::Rc;
@@ -33,6 +34,7 @@ pub fn system_ports() -> Ports {
     }
 }
 
+#[cfg(feature = "e2e")]
 /// e2e 系统接口：在真实接口基础上把有系统副作用的换成内存实现
 /// （命令执行绝不触达真实 pmset / osascript），时钟换成 e2e 可冻结、可推进的受控时钟。
 /// 截图环境换成只监视 `screenshot_dir` 的隔离目录模式。

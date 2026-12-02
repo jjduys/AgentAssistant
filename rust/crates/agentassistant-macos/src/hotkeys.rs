@@ -68,6 +68,7 @@ impl HotkeyPlan {
         }
     }
 
+    #[cfg(feature = "e2e")]
     /// e2e：F17/F18/F19 + ⌃⌥⌘，避免与正在运行的正式版（或 Swift 版）冲突。
     /// 与设置无关：e2e 里保存设置不会改变实际注册的按键。
     pub fn e2e() -> Self {

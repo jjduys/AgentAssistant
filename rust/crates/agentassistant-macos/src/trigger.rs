@@ -365,6 +365,7 @@ fn show_on_screen(app: &mut App, index: usize) {
     }
 }
 
+#[cfg(feature = "e2e")]
 /// e2e 启动时把注入指针停在主屏中央，避免真实鼠标恰好停在触发角而干扰其他场景。
 pub fn park_pointer_for_e2e(app: &mut App) {
     let frame = NSScreen::mainScreen(app.mtm)

@@ -14,8 +14,10 @@ pub mod runloop;
 use std::cell::RefCell;
 use std::process::ExitCode;
 
+#[cfg(feature = "e2e")]
 use std::sync::Arc;
 
+#[cfg(feature = "e2e")]
 use agentassistant_core::testing::ControlledClock;
 use agentassistant_core::{Assistant, DataRoot, Ports};
 use objc2::MainThreadMarker;
@@ -60,6 +62,7 @@ impl AppConfig {
         }
     }
 
+    #[cfg(feature = "e2e")]
     /// e2e 配置：测试快捷键（F17/F18/F19 + ⌃⌥⌘）、无模态对话框、内存命令执行、
     /// 受控时钟（场景可冻结并推进时间，见 `e2e::E2e::advance_clock`）、截图隔离目录模式。
     pub fn e2e(root: DataRoot, clock: Arc<ControlledClock>) -> Self {

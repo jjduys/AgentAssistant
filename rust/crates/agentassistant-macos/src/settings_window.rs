@@ -171,6 +171,7 @@ impl ShortcutRecorder {
         }
     }
 
+    #[cfg(feature = "e2e")]
     /// e2e 用：只置录入标志，不取得焦点，制造“状态与焦点不一致”。
     #[allow(dead_code)]
     pub fn force_recording_flag_for_e2e(&self) {

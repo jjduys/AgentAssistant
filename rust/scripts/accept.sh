@@ -11,6 +11,8 @@ cd "$RUST_DIR"
 (( $+commands[cargo] )) || export PATH="$(zsh -lc 'print -r -- $PATH')"
 APP="$RUST_DIR/build/AgentAssistantRS.app"
 BIN="$APP/Contents/MacOS/AgentAssistantRS"
+# e2e 测试包：带 `e2e` feature 的单独构建，只用来跑 --e2e；正式 .app 不含 e2e 入口。
+E2E_BIN="$RUST_DIR/build/AgentAssistantRS-e2e.app/Contents/MacOS/AgentAssistantRS"
 CORE=agentassistant-core
 PASSED=()
 
@@ -40,7 +42,7 @@ plist_checks() {
 run_e2e() {
   local out
   # perl alarm 作外部时限（macOS 自带，不依赖 coreutils timeout）；程序内另有 90 秒看门狗。
-  out=$(perl -e 'alarm shift; exec @ARGV' 120 "$BIN" --e2e 2>&1); local code=$?
+  out=$(perl -e 'alarm shift; exec @ARGV' 120 "$E2E_BIN" --e2e 2>&1); local code=$?
   print -r -- "$out"
   [[ $code -eq 0 && "$out" == *"AgentAssistantRS e2e: PASS"* ]]
 }
@@ -64,13 +66,16 @@ launch_smoke() {
 
 # —— 检查清单（按顺序执行）——
 step "cargo fmt --check"            cargo fmt --all --check
-step "cargo clippy -D warnings"     cargo clippy --workspace --all-targets --all-features -- -D warnings
+step "cargo clippy -D warnings（含 e2e）" cargo clippy --workspace --all-targets --all-features -- -D warnings
+step "cargo clippy -D warnings（正式构建）" cargo clippy --workspace --all-targets -- -D warnings
 step "cargo test"                   cargo test --workspace --all-features
 step "核心 check: Windows"          cargo check -p $CORE --all-features --target x86_64-pc-windows-gnu
 step "核心 check: Linux"            cargo check -p $CORE --all-features --target x86_64-unknown-linux-gnu
 step "构建 .app"                    zsh scripts/build-app.sh
 step "codesign --verify"            codesign --verify --strict --verbose=2 "$APP"
 step "Info.plist 校验"              plist_checks
+step "构建 e2e 测试包"              env AARS_E2E=1 zsh scripts/build-app.sh
+step "正式包不含 e2e"               zsh scripts/check-release-no-e2e.sh "$BIN"
 step "e2e"                          run_e2e
 step "隔离数据根启动冒烟"           launch_smoke
 

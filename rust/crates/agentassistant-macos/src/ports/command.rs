@@ -19,10 +19,12 @@ impl CommandRunner for ProcessCommands {
     }
 }
 
+#[cfg(feature = "e2e")]
 thread_local! {
     static E2E_POWER: agentassistant_core::testing::MemoryPmset = agentassistant_core::testing::MemoryPmset::default();
 }
 
+#[cfg(feature = "e2e")]
 /// e2e 用的内存 pmset 后端（线程局部单例，克隆体共享状态）：装配时注入核心，
 /// 场景里取同一份来“从外部”改动系统设置。
 pub fn e2e_power() -> agentassistant_core::testing::MemoryPmset {
