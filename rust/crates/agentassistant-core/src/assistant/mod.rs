@@ -20,6 +20,8 @@ mod shelf;
 mod sleep;
 mod trigger;
 
+pub use trigger::{PointerSample, ShelfSignal};
+
 use crate::data_root::DataRoot;
 use crate::error::CoreResult;
 use crate::ports::Ports;

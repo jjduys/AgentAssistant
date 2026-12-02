@@ -12,6 +12,7 @@
 mod shelf_cards;
 mod skeleton;
 mod sleep;
+mod trigger;
 
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -48,6 +49,7 @@ const SCENARIOS: &[Scenario] = &[
     ("骨架与示踪弹", skeleton::run),
     ("永不睡眠", sleep::run),
     ("吊栏卡片", shelf_cards::run),
+    ("触发角与自动收起", trigger::run),
 ];
 
 /// 整体超时。
@@ -175,6 +177,7 @@ fn run_scenarios(root: DataRoot) -> Result<(), String> {
 
     let app = App::build(mtm, AppConfig::e2e(root.clone())).map_err(|e| format!("装配: {e}"))?;
     app::install(app);
+    app::with_app(crate::trigger::park_pointer_for_e2e);
 
     let mut ctx = E2e { mtm, root };
     ctx.spin(0.2);
