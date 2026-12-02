@@ -22,7 +22,7 @@ pub use clock::Clock;
 pub use command::{CommandOutput, CommandRunner};
 pub use hotkey_probe::HotkeyProbe;
 pub use image::ImageProbe;
-pub use screenshot_env::ScreenshotEnvironment;
+pub use screenshot_env::{ClipboardSnapshot, ScreenshotEnvironment, ScreenshotFileInfo};
 pub use trash::Trash;
 
 /// 注入核心的全部系统接口。外壳用真实实现构造，测试用 `testing::fake_ports()`。
