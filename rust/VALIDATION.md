@@ -68,6 +68,18 @@
 | 6 | 开始录入不结束其他录入器、失焦残留导致保存误拒 | `begin_recording` 先结束同窗口其他录入器、拿不到第一响应者则不进入录入；保存前清理已失焦的录入器。e2e“设置窗口”新增断言（已验证去掉清理则失败） |
 | 7 | 剪贴板快捷键回落后不查冲突 | 照搬原版，不改代码，记入第 3 节 |
 
+## 3.2 独立审查修复记录（H1、M1–M4；分支 `rust/review2-fixes`）
+
+测试数字更新：`cargo test` 仍为 180 通过 / 0 失败 / 1 忽略（本轮缺陷都在外壳，核心无新增用例）；e2e 场景由 11 增至 14（新增“永不睡眠菜单原地更新”“拖入离开保持拖拽状态”“右键菜单打开期间不触发角展开”），并在“菜单、关于、退出保护”场景内新增 2 个子检查；验收脚本新增 3 步（正式构建 clippy、构建 e2e 测试包、正式包不含 e2e），共 13 步。每个问题都先写出能复现缺陷的测试并确认失败，再修复。
+
+| 问题 | 提交 | 测试（层） | 修复前失败证据 | 未覆盖点 |
+|---|---|---|---|---|
+| H1 右键菜单每 5 秒被重建 | `9a4dcb1` | e2e `sleep::run_in_place`（场景“永不睡眠菜单原地更新”）：含 working 来回切换与一个完整 5 秒周期，断言 `App.menu_rebuilds` 不变、标题与启用状态、工作中两项禁用 | “重建了 6 次” | 未在真实弹出的菜单上实机观察（不合成鼠标）；改为原地 `set_text/set_enabled` 与 `setToolTip` |
+| M2 拖入时指针离开清掉拖拽状态 | `daafac9` | e2e `trigger::run_drag_exit`：向吊栏画布发真实的 `draggingExited:` / `concludeDragOperation:`，鼠标键按着、指针在吊栏外超过 3 秒，断言不收起；放下后 3 秒才收起 | “拖入后指针离开吊栏不应清除拖拽状态” | `draggingEntered:` 需要真实 `NSDraggingInfo`，以 `set_dragging(true)` 代替；未做真实拖放。拖拽在别处结束时靠核心“采样到鼠标键松开即清除”兜底 |
+| M1 菜单打开期间触发角仍展开 | `354b487` | e2e `trigger::run_status_menu_open`：发真实的 `NSMenuDidBeginTrackingNotification`/`End` 通知（object 为当前 NSMenu），断言打开期间进入触发角不展开、关闭后恢复 | “右键菜单打开期间进入触发角不应展开吊栏” | muda 已占用 NSMenu delegate，改用通知；通知由测试发出，未用真实右键弹出验证通知确实由系统发出（按 AppKit 文档与 tray-icon 的 `setMenu`+`performClick` 路径推断） |
+| M3 退出/关闭保护被绕过 | `165a37d` | e2e `menus::busy_borrow_terminate`、`busy_borrow_close`：在 `with_app` 占用期间调用委托的 `applicationShouldTerminate` 与 `windowShouldClose`；借用释放后重检（保存失败取消并提示，可写则放行并已保存） | “App 被占用时不应直接允许退出”“App 被占用时关闭窗口不应直接放行” | 延后答复 `replyToApplicationShouldTerminate` 的真实退出未自动化（e2e 用 `retry_pending_terminate` 观测结论，避免真的退出）；右键“退出”动作内触发的延后路径只经同一函数覆盖 |
+| M4 e2e 入口与 testing 替身进正式包 | `7513ffc` | `scripts/check-release-no-e2e.sh`（accept 步骤“正式包不含 e2e”）：正式二进制带 `--e2e --data-dir <隔离目录>` 启动，断言不进入 e2e、仍常驻、哨兵文件仍在，且 `strings` 里无 `--e2e`/e2e 文案/testing 替身类型名 | 对修复前的正式二进制运行：“哨兵文件被删除：sentinel.txt” | e2e 另加 `--data-dir` 必须在系统临时目录之下的保护；正式构建里为 e2e 专用观测接口整体 `allow(dead_code)`（带 feature 的 clippy 仍查死代码） |
+
 ## 4. 未覆盖项（e2e/cargo test 无法自动化，列入 [docs/manual-checklist.md](docs/manual-checklist.md)）
 
 真实键鼠（左右键点图标、触发角悬停、外部点击、Esc、真实按键 ⌃⌥Space/⌃⌥Return/⌃⌥V）、真实 ⌘V 与拖放、导入面板、“用此应用打开”、拖到访达、真实废纸篓、窗口最小化与恢复（e2e 本环境降级为发同一通知）、主菜单快捷键在真实前台应用下的生效、真实模态“关于”窗口与 Finder 打开存储目录、真实截图与屏幕录制权限下的工具栏检测、真实管理员授权切换永不睡眠与睡眠唤醒同步、多屏与全屏、与 Swift 版并行运行的快捷键冲突、真实退出（进程终止）。
