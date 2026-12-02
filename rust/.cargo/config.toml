@@ -1,0 +1,3 @@
+# 外壳最低系统版本 macOS 13（与 Info.plist 的 LSMinimumSystemVersion 一致）
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.0"

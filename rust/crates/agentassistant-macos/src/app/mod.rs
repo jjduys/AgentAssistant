@@ -1,0 +1,196 @@
+//! 应用装配：`App` 持有核心门面与全部外壳组件，作为主线程单例存在线程局部变量里。
+//!
+//! - [`App::build`]：按 [`AppConfig`] 装配（普通模式与 `--e2e` 共用同一条装配路径，只差配置）；
+//! - [`install`] / [`with_app`] / [`uninstall`]：单例管理。所有 AppKit 回调（定时器、托盘、菜单、
+//!   快捷键）都经 `with_app` 拿到 `&mut App`；正被占用时（重入）返回 `None`，调用方应稍后重试；
+//! - [`run`]：普通模式入口。
+//!
+//! 加功能：在 `App` 里给自己的组件预留字段已就位（见“功能组件”一段）；动作函数写在功能模块里，
+//! 菜单项挂到 `menu.rs` 的分区表，周期性工作挂到 `runloop.rs` 的 `TICK_HOOKS`。
+
+pub mod actions;
+pub mod runloop;
+
+use std::cell::RefCell;
+use std::process::ExitCode;
+
+use agentassistant_core::{Assistant, DataRoot, Ports};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+
+use crate::hotkeys::{HotkeyPlan, Hotkeys};
+use crate::launch::LaunchOptions;
+use crate::menu::ContextMenu;
+use crate::shelf::Shelf;
+use crate::tray::Tray;
+use crate::{
+    about, add_files, clipboard_monitor, dialogs, editor, main_menu, ports, screenshot_source,
+    settings_window, sleep_menu, trigger,
+};
+
+/// 装配配置：普通模式与 e2e 的全部差异都集中在这里。
+pub struct AppConfig {
+    /// 数据根（e2e 下为隔离临时目录）。
+    pub root: DataRoot,
+    /// 要注册的全局快捷键。
+    pub hotkeys: HotkeyPlan,
+    /// 是否允许弹出模态对话框（e2e 下为 false，改为记录文案，见 `dialogs.rs`）。
+    pub interactive: bool,
+    /// 注入核心的系统接口（e2e 下把有系统副作用的换成内存实现）。
+    pub ports: Ports,
+}
+
+impl AppConfig {
+    /// 普通模式配置。
+    pub fn production(root: DataRoot) -> Self {
+        Self {
+            root,
+            hotkeys: HotkeyPlan::production(),
+            interactive: true,
+            ports: ports::system_ports(),
+        }
+    }
+
+    /// e2e 配置：测试快捷键（F17/F18/F19 + ⌃⌥⌘）、无模态对话框、内存命令执行。
+    pub fn e2e(root: DataRoot) -> Self {
+        Self {
+            root,
+            hotkeys: HotkeyPlan::e2e(),
+            interactive: false,
+            ports: ports::e2e_ports(),
+        }
+    }
+}
+
+/// 应用单例：核心门面 + 外壳组件。只在主线程存在。
+pub struct App {
+    pub mtm: MainThreadMarker,
+    /// 核心门面；外壳只通过它使用业务规则。
+    pub assistant: Assistant,
+    /// 吊栏面板。
+    pub shelf: Shelf,
+    /// 菜单栏图标（装配完成、菜单建好后才创建）。
+    pub tray: Option<Tray>,
+    /// 当前右键菜单及其动作表。
+    pub menu: ContextMenu,
+    /// 全局快捷键。
+    pub hotkeys: Hotkeys,
+    /// 菜单栏定时器（0.1 秒事件泵）。
+    pub ticker: Option<runloop::Ticker>,
+
+    // —— 功能组件（占位已接线；各任务单只改自己的模块文件）——
+    #[allow(dead_code)] // 任务单 03
+    pub add_files: add_files::AddFiles,
+    #[allow(dead_code)] // 任务单 04
+    pub editors: editor::Editors,
+    #[allow(dead_code)] // 任务单 05
+    pub trigger: trigger::TriggerWatch,
+    #[allow(dead_code)] // 任务单 06
+    pub sleep_menu: sleep_menu::SleepMenu,
+    #[allow(dead_code)] // 任务单 07
+    pub clipboard: clipboard_monitor::ClipboardMonitor,
+    #[allow(dead_code)] // 任务单 08
+    pub settings_window: settings_window::SettingsWindow,
+    #[allow(dead_code)] // 任务单 09
+    pub screenshots: screenshot_source::ScreenshotSource,
+    #[allow(dead_code)] // 任务单 10
+    pub about: about::About,
+    #[allow(dead_code)] // 任务单 10
+    pub main_menu: main_menu::MainMenu,
+}
+
+impl App {
+    /// 装配应用。输入：主线程标记与配置。输出：App；核心打开失败或系统组件创建失败时返回中文原因。
+    pub fn build(mtm: MainThreadMarker, config: AppConfig) -> Result<Self, String> {
+        dialogs::set_interactive(config.interactive);
+        let assistant = Assistant::open(config.root, config.ports).map_err(|e| e.to_string())?;
+        let hotkeys = Hotkeys::new(&config.hotkeys)?;
+        let mut app = Self {
+            mtm,
+            assistant,
+            shelf: Shelf::new(mtm),
+            tray: None,
+            menu: ContextMenu::default(),
+            hotkeys,
+            ticker: None,
+            add_files: Default::default(),
+            editors: Default::default(),
+            trigger: Default::default(),
+            sleep_menu: Default::default(),
+            clipboard: Default::default(),
+            settings_window: Default::default(),
+            screenshots: Default::default(),
+            about: Default::default(),
+            main_menu: Default::default(),
+        };
+        app.tray = Some(Tray::new()?);
+        app.refresh_menu();
+        app.ticker = Some(runloop::Ticker::start(mtm));
+        Ok(app)
+    }
+
+    /// 按当前状态重建右键菜单并挂到菜单栏图标上（每次右键弹出前调用）。
+    pub fn refresh_menu(&mut self) {
+        self.menu = crate::menu::build(self);
+        if let Some(tray) = &self.tray {
+            tray.set_menu(&self.menu);
+        }
+    }
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// 安装应用单例，并接上托盘的同步事件回调。
+pub fn install(app: App) {
+    APP.with(|cell| *cell.borrow_mut() = Some(app));
+    crate::tray::install_event_handler();
+}
+
+/// 卸载并销毁应用单例（停止定时器、移除菜单栏图标、注销快捷键）。
+pub fn uninstall() {
+    let app = APP.with(|cell| cell.borrow_mut().take());
+    if let Some(mut app) = app {
+        if let Some(ticker) = app.ticker.take() {
+            ticker.stop();
+        }
+        drop(app);
+    }
+}
+
+/// 在应用单例上执行操作。输出：`None` 表示尚未安装或正被占用（重入）。
+pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|cell| {
+        let mut guard = cell.try_borrow_mut().ok()?;
+        guard.as_mut().map(f)
+    })
+}
+
+/// 普通模式入口：附属应用（无 Dock 图标），装配后进入 AppKit 主循环。
+pub fn run(opts: LaunchOptions) -> ExitCode {
+    let Some(mtm) = MainThreadMarker::new() else {
+        eprintln!("AgentAssistantRS 必须在主线程启动");
+        return ExitCode::FAILURE;
+    };
+    let nsapp = NSApplication::sharedApplication(mtm);
+    nsapp.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+
+    let built = opts
+        .resolve_data_root()
+        .map_err(|e| e.to_string())
+        .and_then(|root| App::build(mtm, AppConfig::production(root)));
+    let app = match built {
+        Ok(app) => app,
+        Err(message) => {
+            dialogs::show_error(mtm, &message);
+            return ExitCode::FAILURE;
+        }
+    };
+    install(app);
+    if opts.show {
+        with_app(actions::show_shelf);
+    }
+    nsapp.run();
+    ExitCode::SUCCESS
+}

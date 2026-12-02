@@ -1,0 +1,197 @@
+//! `--e2e` 模式——外壳测试接缝。
+//!
+//! 流程：隔离数据根（`--data-dir` 指定，否则新建临时目录；绝不使用环境变量或默认数据根）→
+//! 以 e2e 配置装配真实 AppKit 对象（测试快捷键、无模态对话框）→ 依次运行 [`SCENARIOS`] →
+//! 打印 `AgentAssistantRS e2e: PASS` 或 `AgentAssistantRS e2e: FAIL: <场景>: <原因>`，退出码 0/1。
+//! 看门狗：整体超过 [`WATCHDOG`] 直接以失败退出，保证 GUI 进程必定自行结束。
+//!
+//! 加场景：在本目录新建 `<功能>.rs`，写 `pub fn run(e: &mut E2e) -> E2eResult`，
+//! 再在 [`SCENARIOS`] 末尾追加一行。场景共享同一个 App 与数据根，结束前应恢复吊栏收起等可见状态；
+//! 需要干净存储目录时调用 [`E2e::clear_files`]。
+
+mod skeleton;
+
+use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use agentassistant_core::testing::TempDir;
+use agentassistant_core::DataRoot;
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSEventMask};
+use objc2_foundation::{NSDate, NSDefaultRunLoopMode};
+
+use crate::app::{self, App, AppConfig};
+use crate::launch::LaunchOptions;
+
+/// 场景返回值：`Err` 为失败原因。
+pub type E2eResult = Result<(), String>;
+
+/// 断言宏：条件不成立时以格式化文案返回 `Err`。
+macro_rules! ensure {
+    ($cond:expr, $($msg:tt)+) => {
+        if !$cond {
+            return Err(format!($($msg)+));
+        }
+    };
+}
+pub(crate) use ensure;
+
+/// 一个场景：名称与入口函数。
+type Scenario = (&'static str, fn(&mut E2e) -> E2eResult);
+
+/// 场景注册表，按顺序执行；新场景追加在末尾。
+const SCENARIOS: &[Scenario] = &[("骨架与示踪弹", skeleton::run)];
+
+/// 整体超时。
+const WATCHDOG: Duration = Duration::from_secs(90);
+
+/// 场景上下文：访问 App、推进事件循环、布置测试数据。
+pub struct E2e {
+    mtm: MainThreadMarker,
+    root: DataRoot,
+}
+
+impl E2e {
+    /// 在 App 上执行一步操作。不要在闭包里推进事件循环（会与定时器重入冲突）。
+    pub fn app<R>(&self, f: impl FnOnce(&mut App) -> R) -> R {
+        app::with_app(f).expect("e2e：App 未安装或正被占用")
+    }
+
+    /// 推进主线程事件循环给定秒数：取出并分发 NSEvent，期间定时器照常触发。
+    pub fn spin(&self, seconds: f64) {
+        let nsapp = NSApplication::sharedApplication(self.mtm);
+        let deadline = Instant::now() + Duration::from_secs_f64(seconds);
+        while Instant::now() < deadline {
+            let until = NSDate::dateWithTimeIntervalSinceNow(0.02);
+            // SAFETY: NSDefaultRunLoopMode 是 Foundation 导出的常量字符串。
+            let mode = unsafe { NSDefaultRunLoopMode };
+            if let Some(event) = nsapp.nextEventMatchingMask_untilDate_inMode_dequeue(
+                NSEventMask::Any,
+                Some(&until),
+                mode,
+                true,
+            ) {
+                nsapp.sendEvent(&event);
+            }
+            nsapp.updateWindows();
+        }
+    }
+
+    /// 反复推进事件循环直到条件成立或超时。输出：条件是否成立。
+    pub fn wait_until(&self, timeout: f64, mut cond: impl FnMut(&mut App) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs_f64(timeout);
+        loop {
+            if self.app(&mut cond) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            self.spin(0.05);
+        }
+    }
+
+    /// 本应用此刻是否为前台激活状态。
+    pub fn app_is_active(&self) -> bool {
+        NSApplication::sharedApplication(self.mtm).isActive()
+    }
+
+    /// 隔离数据根。
+    pub fn root(&self) -> &DataRoot {
+        &self.root
+    }
+
+    /// 在存储目录写入一个文件（直接落盘，模拟外部变化）。
+    pub fn seed_file(&self, name: &str, contents: &str) -> E2eResult {
+        let path = self.root.files_dir().join(name);
+        std::fs::write(&path, contents).map_err(|e| format!("写入 {} 失败：{e}", path.display()))
+    }
+
+    /// 清空存储目录（含隐藏记录），供需要干净起点的场景使用。
+    pub fn clear_files(&self) -> E2eResult {
+        let dir = self.root.files_dir();
+        let entries = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let result = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            result.map_err(|e| format!("清理 {} 失败：{e}", path.display()))?;
+        }
+        Ok(())
+    }
+}
+
+/// `--e2e` 入口。输入：启动参数。输出：进程退出码（0 通过、1 失败）。
+pub fn main(opts: LaunchOptions) -> ExitCode {
+    std::thread::spawn(|| {
+        std::thread::sleep(WATCHDOG);
+        eprintln!(
+            "AgentAssistantRS e2e: FAIL: 超时（{} 秒）",
+            WATCHDOG.as_secs()
+        );
+        std::process::exit(1);
+    });
+
+    // 隔离数据根：显式 --data-dir，否则新建临时目录（结束时删除）。
+    let temp = opts.data_dir.is_none().then(|| TempDir::new("e2e"));
+    let root_path: PathBuf = match (&opts.data_dir, &temp) {
+        (Some(dir), _) => dir.clone(),
+        (None, Some(temp)) => temp.path().to_path_buf(),
+        (None, None) => unreachable!(),
+    };
+    let root = DataRoot::new(root_path);
+
+    let outcome = run_scenarios(root);
+    drop(temp);
+    match outcome {
+        Ok(()) => {
+            println!("AgentAssistantRS e2e: PASS");
+            ExitCode::SUCCESS
+        }
+        Err(reason) => {
+            println!("AgentAssistantRS e2e: FAIL: {reason}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// 装配 App 并依次运行场景；无论成败都卸载 App（移除菜单栏图标、注销快捷键）。
+fn run_scenarios(root: DataRoot) -> Result<(), String> {
+    let mtm = MainThreadMarker::new().ok_or("e2e 必须在主线程运行")?;
+    let nsapp = NSApplication::sharedApplication(mtm);
+    nsapp.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    nsapp.finishLaunching();
+
+    let app = App::build(mtm, AppConfig::e2e(root.clone())).map_err(|e| format!("装配: {e}"))?;
+    app::install(app);
+
+    let mut ctx = E2e { mtm, root };
+    ctx.spin(0.2);
+    let mut result = Ok(());
+    for (name, scenario) in SCENARIOS {
+        let outcome = panic::catch_unwind(AssertUnwindSafe(|| scenario(&mut ctx)))
+            .unwrap_or_else(|panic| Err(format!("panic: {}", panic_message(&panic))));
+        match outcome {
+            Ok(()) => println!("e2e: {name} ... ok"),
+            Err(reason) => {
+                result = Err(format!("{name}: {reason}"));
+                break;
+            }
+        }
+    }
+    app::uninstall();
+    result
+}
+
+fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_else(|| "未知 panic".into())
+}

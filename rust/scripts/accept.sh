@@ -1,0 +1,77 @@
+#!/bin/zsh
+# 验收脚本：一条命令跑完全部检查，任一步失败即停止并以非零退出。
+# 用法：zsh rust/scripts/accept.sh
+#
+# 加检查：在“检查清单”里追加一行 `step "<名称>" <命令…>`；复杂检查写成本文件里的函数再 step 调用。
+# 约束：所有运行期检查都用隔离数据根（临时目录），绝不读写真实数据目录。
+set -uo pipefail
+RUST_DIR="${0:A:h:h}"
+cd "$RUST_DIR"
+# 非登录 shell 下沿用登录 shell 的 PATH 以找到 Rust 工具链
+(( $+commands[cargo] )) || export PATH="$(zsh -lc 'print -r -- $PATH')"
+APP="$RUST_DIR/build/AgentAssistantRS.app"
+BIN="$APP/Contents/MacOS/AgentAssistantRS"
+CORE=agentassistant-core
+PASSED=()
+
+step() {
+  local name=$1; shift
+  print "\n==> $name"
+  local started=$SECONDS
+  if "$@"; then
+    PASSED+=("$name（$((SECONDS - started))s）")
+  else
+    print -u2 "\n验收失败：$name"
+    exit 1
+  fi
+}
+
+# —— 复合检查 ——
+
+plist_checks() {
+  local plist="$APP/Contents/Info.plist"
+  plutil -lint "$plist" || return 1
+  [[ $(plutil -extract CFBundleIdentifier raw "$plist") == local.agentassistant.rs ]] || { print -u2 "CFBundleIdentifier 不符"; return 1; }
+  [[ $(plutil -extract LSUIElement raw "$plist") == true ]] || { print -u2 "LSUIElement 不为 true"; return 1; }
+  [[ $(plutil -extract LSMinimumSystemVersion raw "$plist") == 13.0 ]] || { print -u2 "最低系统版本不是 13.0"; return 1; }
+}
+
+run_e2e() {
+  local out
+  # perl alarm 作外部时限（macOS 自带，不依赖 coreutils timeout）；程序内另有 90 秒看门狗。
+  out=$(perl -e 'alarm shift; exec @ARGV' 120 "$BIN" --e2e 2>&1); local code=$?
+  print -r -- "$out"
+  [[ $code -eq 0 && "$out" == *"AgentAssistantRS e2e: PASS"* ]]
+}
+
+# 以隔离数据根真实启动 .app：进程存活且生成存储目录后，发 SIGTERM 结束（最长 10 秒）。
+launch_smoke() {
+  local root; root=$(mktemp -d "${TMPDIR:-/tmp}/aars-smoke.XXXXXX")
+  AGENTASSISTANT_RS_HOME="$root/env-should-lose" "$BIN" --data-dir "$root" &
+  local pid=$! ok=1
+  for _ in {1..50}; do
+    if [[ -d "$root/Files" ]]; then ok=0; break; fi
+    sleep 0.2
+  done
+  sleep 1
+  if ! kill -0 $pid 2>/dev/null; then print -u2 "进程已提前退出"; ok=1; fi
+  kill $pid 2>/dev/null; wait $pid 2>/dev/null
+  [[ ! -e "$root/env-should-lose" ]] || { print -u2 "--data-dir 未优先于环境变量"; ok=1; }
+  rm -rf "$root"
+  return $ok
+}
+
+# —— 检查清单（按顺序执行）——
+step "cargo fmt --check"            cargo fmt --all --check
+step "cargo clippy -D warnings"     cargo clippy --workspace --all-targets --all-features -- -D warnings
+step "cargo test"                   cargo test --workspace --all-features
+step "核心 check: Windows"          cargo check -p $CORE --all-features --target x86_64-pc-windows-gnu
+step "核心 check: Linux"            cargo check -p $CORE --all-features --target x86_64-unknown-linux-gnu
+step "构建 .app"                    zsh scripts/build-app.sh
+step "codesign --verify"            codesign --verify --strict --verbose=2 "$APP"
+step "Info.plist 校验"              plist_checks
+step "e2e"                          run_e2e
+step "隔离数据根启动冒烟"           launch_smoke
+
+print "\n验收通过："
+for p in $PASSED; do print "  [通过] $p"; done

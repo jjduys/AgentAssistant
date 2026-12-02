@@ -1,0 +1,48 @@
+//! 启动参数：`--data-dir <路径>`（或 `--data-dir=<路径>`）、`--show`、`--e2e`。
+//! 未识别的参数忽略（LaunchServices 可能附带 `-psn_…` 等参数）。
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use agentassistant_core::data_root::DATA_ROOT_ENV;
+use agentassistant_core::{CoreResult, DataRoot};
+
+/// 解析后的启动参数。
+#[derive(Debug, Clone, Default)]
+pub struct LaunchOptions {
+    /// `--data-dir` 指定的数据根。
+    pub data_dir: Option<PathBuf>,
+    /// `--show`：启动完成即展开吊栏。
+    pub show: bool,
+    /// `--e2e`：运行端到端测试后退出。
+    pub e2e: bool,
+}
+
+impl LaunchOptions {
+    /// 输入：去掉程序名后的参数。输出：启动参数；`--data-dir` 缺值时报错。
+    pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
+        let mut opts = Self::default();
+        let mut args = args.into_iter();
+        while let Some(arg) = args.next() {
+            let text = arg.to_string_lossy();
+            if text == "--data-dir" {
+                let value = args.next().ok_or("--data-dir 需要一个目录参数")?;
+                opts.data_dir = Some(PathBuf::from(value));
+            } else if let Some(value) = text.strip_prefix("--data-dir=") {
+                opts.data_dir = Some(PathBuf::from(value));
+            } else if text == "--show" {
+                opts.show = true;
+            } else if text == "--e2e" {
+                opts.e2e = true;
+            }
+        }
+        Ok(opts)
+    }
+
+    /// 普通模式的数据根：`--data-dir` > `AGENTASSISTANT_RS_HOME` > `~/Library/Application Support/AgentAssistantRS`。
+    pub fn resolve_data_root(&self) -> CoreResult<DataRoot> {
+        let env = std::env::var_os(DATA_ROOT_ENV);
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        DataRoot::resolve(self.data_dir.as_deref(), env.as_deref(), home.as_deref())
+    }
+}
