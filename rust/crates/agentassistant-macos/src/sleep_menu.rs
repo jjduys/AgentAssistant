@@ -104,7 +104,8 @@ fn noop(_app: &mut App) {}
 
 /// 菜单动作：开启/关闭永不睡眠。先激活应用，使系统授权框前置。
 pub fn toggle(app: &mut App) {
-    NSApplication::sharedApplication(app.mtm).activate();
+    #[allow(deprecated)] // `activate()` 需要 macOS 14，最低支持 13
+    NSApplication::sharedApplication(app.mtm).activateIgnoringOtherApps(true);
     let job = app.assistant.begin_sleep_toggle();
     spawn(app, job);
 }

@@ -240,7 +240,7 @@ pub fn run(opts: LaunchOptions) -> ExitCode {
     let app = match built {
         Ok(app) => app,
         Err(message) => {
-            dialogs::show_error(mtm, &message);
+            dialogs::show_error_blocking(mtm, &message);
             return ExitCode::FAILURE;
         }
     };

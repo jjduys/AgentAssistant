@@ -249,3 +249,17 @@ fn menu_titles_follow_the_original_wording() {
     assert_eq!(new_document_menu_title("md"), "MD 文档");
     assert_eq!(new_document_dialog_title("json"), "新建 JSON 文档");
 }
+
+#[test]
+fn document_name_starting_with_dot_is_rejected_before_writing() {
+    let mut f = Fixture::new("dotname");
+    for input in [".hidden", "  .x", ".md"] {
+        let err = f.assistant.create_document(input, "md").unwrap_err();
+        assert!(
+            err.to_string().contains("不能以“.”开头"),
+            "{input} -> {err}"
+        );
+    }
+    assert!(f.assistant.shelf_view().unwrap().cards.is_empty());
+    assert!(f.assistant.create_document("a.b", "md").is_ok());
+}

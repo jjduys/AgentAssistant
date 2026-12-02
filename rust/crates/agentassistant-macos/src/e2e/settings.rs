@@ -233,8 +233,28 @@ pub fn run(e: &mut E2e) -> E2eResult {
         "取消录入后标题应还原"
     );
 
+    // —— 同一时刻只有一个录入器在录入；失去第一响应者即结束录入 ——
+    click(&c.recorders[0]);
+    click(&c.recorders[1]);
+    ensure!(
+        !c.recorders[0].is_recording() && c.recorders[1].is_recording(),
+        "开始录入另一个录入器时，上一个应结束录入"
+    );
+    ensure!(
+        c.recorders[0].title().to_string() == c.recorders[0].shortcut().display(),
+        "被结束录入的录入器应还原标题"
+    );
+    window.makeFirstResponder(None);
+    ensure!(
+        !c.recorders.iter().any(|r| r.is_recording()),
+        "失去第一响应者后不应仍处于录入状态"
+    );
+
     // —— 重复快捷键：保存被拒，窗口仍可见 ——
     c.recorders[0].set_shortcut(c.recorders[1].shortcut());
+    // 录入标志残留、却不是第一响应者（状态与焦点不一致）：保存前应先清理，而不是误报“录入中”
+    window.makeFirstResponder(None);
+    c.recorders[2].force_recording_flag_for_e2e();
     click(&c.save);
     ensure!(window_visible(e), "快捷键重复时窗口应保持可见");
     ensure!(

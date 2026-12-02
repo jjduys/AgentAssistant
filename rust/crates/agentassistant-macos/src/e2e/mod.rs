@@ -12,6 +12,7 @@
 mod add_files;
 mod clipboard;
 mod menus;
+mod modal;
 mod open_edit;
 mod screenshot;
 mod settings;
@@ -74,6 +75,7 @@ const SCENARIOS: &[Scenario] = &[
     ("截图接收", screenshot::run),
     ("设置窗口", settings::run),
     ("菜单、关于、退出保护", menus::run),
+    ("模态期间事件泵", modal::run),
 ];
 
 /// 整体超时。

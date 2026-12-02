@@ -407,3 +407,57 @@ fn reading_a_missing_file_reports_which_file() {
 
     assert!(err.contains("nope.md"), "{err}");
 }
+
+#[cfg(unix)]
+mod import_robustness {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// 让访问记录文件变成目录，使 `record_access` 必然失败。
+    fn break_history(dir: &std::path::Path) {
+        fs::create_dir(dir.join(".access-history.json")).unwrap();
+    }
+
+    #[test]
+    fn read_only_source_can_be_imported_with_modified_time_set() {
+        let tmp = TempDir::new("store-import-ro");
+        let src = tmp.path().join("ro.txt");
+        fs::write(&src, "x").unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o444)).unwrap();
+        let mut store = Store::open_at(&tmp.path().join("files")).unwrap();
+
+        let name = store.import_file(&src, at(5000.0)).unwrap();
+
+        assert_eq!(name, "ro.txt");
+        let files = store.files().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].modified, at(5000.0));
+    }
+
+    #[test]
+    fn failed_import_leaves_no_copy_behind() {
+        let tmp = TempDir::new("store-import-fail");
+        let src = tmp.path().join("a.txt");
+        fs::write(&src, "x").unwrap();
+        let dir = tmp.path().join("files");
+        let mut store = Store::open_at(&dir).unwrap();
+        break_history(&dir);
+
+        assert!(store.import_file(&src, at(1.0)).is_err());
+        assert!(!dir.join("a.txt").exists(), "失败后不得留下副本");
+        // 再试一次仍得到原名，而不是 `a 2.txt`
+        assert!(store.import_file(&src, at(2.0)).is_err());
+        assert!(!dir.join("a 2.txt").exists());
+    }
+
+    #[test]
+    fn failed_create_leaves_no_file_behind() {
+        let tmp = TempDir::new("store-create-fail");
+        let dir = tmp.path().join("files");
+        let mut store = Store::open_at(&dir).unwrap();
+        break_history(&dir);
+
+        assert!(store.create("n.md", b"hi", at(1.0)).is_err());
+        assert!(!dir.join("n.md").exists());
+    }
+}

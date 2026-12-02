@@ -390,3 +390,24 @@ fn swift_format_ledger_roundtrips() {
         .write_file(&f.incoming.join("截图-x.png"), PNG_A, f.now(), false);
     assert!(f.run(2.4).is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn repeated_failed_screenshot_imports_never_create_numbered_copies() {
+    let mut f = Fixture::new();
+    f.assistant
+        .begin_screenshot_session(SessionRequest::default());
+    f.write("截图-x.png", PNG_A);
+    // 访问记录文件变成目录：导入的最后一步必然失败
+    fs::create_dir(f.root.files_dir().join(".access-history.json")).unwrap();
+    assert!(f.run(10.0).is_empty());
+    assert!(
+        f.managed().is_empty(),
+        "失败的导入不得留下副本：{:?}",
+        f.managed()
+    );
+    assert_eq!(
+        f.assistant.screenshot_status(),
+        "本次截图导入失败，可用 ⌘V 重试"
+    );
+}

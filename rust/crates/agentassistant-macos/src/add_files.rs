@@ -180,23 +180,37 @@ fn finish(app: &mut App, report: &AddReport, expand: bool) {
 pub fn create_document(app: &mut App, ext: &str) {
     actions::hide_shelf(app);
     let title = new_document_dialog_title(ext);
-    match dialogs::prompt_text(app.mtm, &title, DEFAULT_NEW_DOCUMENT_NAME) {
-        Some(input) => match app.assistant.create_document(&input, ext) {
-            Ok(name) => {
-                actions::show_shelf(app);
-                crate::editor::open_file(app, &name);
-            }
-            Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
+    let ext = ext.to_string();
+    dialogs::modal_flow(
+        app,
+        move |mtm| dialogs::prompt_text(mtm, &title, DEFAULT_NEW_DOCUMENT_NAME),
+        move |app, answer| match answer {
+            Some(input) => match app.assistant.create_document(&input, &ext) {
+                Ok(name) => {
+                    actions::show_shelf(app);
+                    crate::editor::open_file(app, &name);
+                }
+                Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
+            },
+            None => actions::show_shelf(app),
         },
-        None => actions::show_shelf(app),
-    }
+    );
 }
 
 /// 菜单动作“导入文件…”（右键菜单、主菜单 ⌘O、吊栏“＋”菜单共用）：多选导入面板，提示“文件会复制到 AgentAssistant，原文件保留。”。
 pub fn choose_files(app: &mut App) {
     actions::hide_shelf(app);
-    NSApplication::sharedApplication(app.mtm).activate();
-    let panel = NSOpenPanel::openPanel(app.mtm);
+    dialogs::modal_flow(app, run_open_panel, |app, chosen| match chosen {
+        Some(paths) => import_paths(app, &paths),
+        None => actions::show_shelf(app),
+    });
+}
+
+/// 导入面板（模态）。输出：用户选择的路径；取消为 `None`。
+fn run_open_panel(mtm: MainThreadMarker) -> Option<Vec<PathBuf>> {
+    #[allow(deprecated)] // `activate()` 需要 macOS 14，最低支持 13
+    NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+    let panel = NSOpenPanel::openPanel(mtm);
     panel.setAllowsMultipleSelection(true);
     panel.setCanChooseDirectories(false);
     let extensions: Vec<Retained<NSString>> = SUPPORTED_EXTENSIONS
@@ -209,16 +223,13 @@ pub fn choose_files(app: &mut App) {
     panel.setMessage(Some(&NSString::from_str(
         "文件会复制到 AgentAssistant，原文件保留。",
     )));
-    if panel.runModal() == NSModalResponseOK {
-        let paths = panel
+    (panel.runModal() == NSModalResponseOK).then(|| {
+        panel
             .URLs()
             .iter()
             .filter_map(|url| url.path().map(|p| PathBuf::from(p.to_string())))
-            .collect::<Vec<_>>();
-        import_paths(app, &paths);
-    } else {
-        actions::show_shelf(app);
-    }
+            .collect()
+    })
 }
 
 /// 导入一批本地文件：展开吊栏，错误合并显示。

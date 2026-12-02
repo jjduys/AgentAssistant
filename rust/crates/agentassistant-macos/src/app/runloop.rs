@@ -1,4 +1,4 @@
-//! 主线程事件泵：0.1 秒重复 NSTimer，依次调用 [`TICK_HOOKS`]（原型验证过的做法）。
+//! 主线程事件泵：0.1 秒重复 NSTimer（common 模式），依次调用 [`TICK_HOOKS`]（原型验证过的做法）。
 //!
 //! 托盘点击走同步回调（见 `tray.rs`），这里只兜底处理回调重入时排队的事件；
 //! 菜单项与全局快捷键事件在这里轮询。后台线程结果（任务单 06）也在这里取。
@@ -7,7 +7,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol};
 use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
-use objc2_foundation::NSTimer;
+use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSTimer};
 
 use super::{with_app, App};
 
@@ -58,18 +58,22 @@ pub struct Ticker {
 }
 
 impl Ticker {
-    /// 在当前运行循环（默认模式）上启动定时器。
+    /// 在当前运行循环的 common 模式上启动定时器（与 Swift 原版 `.common` 一致）：
+    /// 模态面板、菜单跟踪等非默认模式下 tick 照常触发。
     pub fn start(mtm: MainThreadMarker) -> Self {
         let target: Retained<TickTarget> = unsafe { msg_send![mtm.alloc::<TickTarget>(), init] };
-        // SAFETY: target 实现了 `tick:`，签名为 `-(void)tick:(NSTimer *)`。
+        // SAFETY: target 实现了 `tick:`，签名为 `-(void)tick:(NSTimer *)`；
+        // `NSRunLoopCommonModes` 是 Foundation 导出的常量。
         let timer = unsafe {
-            NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+            let timer = NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
                 TICK_INTERVAL,
                 &target,
                 sel!(tick:),
                 None,
                 true,
-            )
+            );
+            NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+            timer
         };
         Self {
             timer,

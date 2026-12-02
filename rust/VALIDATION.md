@@ -9,10 +9,10 @@
 | `zsh rust/scripts/accept.sh`（连续 3 次） | 3 次均以退出码 0 通过（每次 10 个检查步骤全部通过） |
 | 其中 `cargo fmt --all --check` | 通过 |
 | 其中 `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 0 个警告 |
-| 其中 `cargo test --workspace --all-features` | **174 通过 / 0 失败 / 1 忽略**（核心 crate 的 14 个集成测试文件；外壳 crate 无单元测试，其行为由 e2e 覆盖）。忽略的 1 项是真实访达回收站的手动测试（`#[ignore]`，会真实移动文件，不在自动验收内） |
+| 其中 `cargo test --workspace --all-features` | **180 通过 / 0 失败 / 1 忽略**（核心 crate 的 14 个集成测试文件与 1 个库内单元测试；外壳 crate 无单元测试，其行为由 e2e 覆盖）。忽略的 1 项是真实访达回收站的手动测试（`#[ignore]`，会真实移动文件，不在自动验收内） |
 | 其中核心 `cargo check` 到 `x86_64-pc-windows-gnu` 与 `x86_64-unknown-linux-gnu` | 通过 |
 | 其中 `zsh scripts/build-app.sh` + `codesign --verify --strict` + `plutil -lint` 与 Info.plist 键校验 | 通过（标识 `local.agentassistant.rs`、`LSUIElement=true`、最低系统 13.0、已声明文档类型） |
-| 其中 `.app --e2e` | `AgentAssistantRS e2e: PASS`，10 个场景全部 ok，单次约 17 秒（受控时钟，无真实长等待） |
+| 其中 `.app --e2e` | `AgentAssistantRS e2e: PASS`，11 个场景全部 ok，单次约 17 秒（受控时钟，无真实长等待） |
 | 其中隔离数据根真实启动冒烟 | 进程存活、生成 `Files/`、`--data-dir` 优先于环境变量，SIGTERM 正常结束 |
 | 额外：`.app --e2e` 连跑 10 次 | 10/10 通过（用于确认稳定性，含此前间歇失败的“吊栏成为 key 窗口”） |
 
@@ -47,12 +47,26 @@
 | `--capture-probe` 探针 | 有 | 无 | 仅开发工具 |
 | 数据位置与标识 | `…/TCenter`，原标识 | `…/AgentAssistantRS`，`local.agentassistant.rs` | 刻意隔离，可与 Swift 版同时运行；两者默认快捷键相同，后启动者提示“全局快捷键不可用” |
 | 关于标题 | `AgentAssistant <版本>（构建 <号>）` | `AgentAssistant（Rust 版）<版本>（构建 <号>）` | 刻意加标识 |
-| 关于弹出时机 | 菜单收起后异步弹出 | 菜单点击由事件泵分发，同样在菜单收起后弹出；显示期间事件泵暂停（模态） | 关于显示期间定时器类事件（如吊栏自动刷新、睡眠 5 秒同步）暂停，关闭后恢复 |
+| 关于弹出时机 | 菜单收起后异步弹出 | 菜单点击由事件泵分发，同样在菜单收起后弹出；模态在 `with_app` 借用之外显示，事件泵定时器在 common 模式，模态期间 tick 照常运行（审查修复） | 无 |
 | 退出保护的提交输入焦点 | 保存前 `makeFirstResponder(nil)` 提交输入法组合 | 直接保存文本视图当前字符串 | 输入法未确认的组合文字可能不在退出保存里 |
 | 退出路径 | 菜单与 ⌘Q 都走委托 | 右键“退出”先在动作里检查再请求系统退出（委托此时无法再借用 App，放行）；⌘Q 与 Dock 退出走委托 | 两条路径的检查逻辑相同（同一函数），行为一致 |
 | 菜单栏图标提示 | 随设置刷新 | 同（本次补齐，设置保存、快捷键重注册后随菜单重建刷新） | 无 |
 | 回收站 | 真实废纸篓 | 同；e2e 与单元测试用内存实现 | 真实废纸篓只在人工清单中验证 |
+| 剪贴板快捷键回落后不再查冲突 | `Settings` 加载校验：⌃⌥V 冲突时回落到 ⌃⌥⇧V，回落后不再检查它与另两个快捷键是否冲突 | 同样照搬（行为对等，不修改；`AppSettings::from_json` 的回落分支） | 仅在设置文件被手工改成与 ⌃⌥V、⌃⌥⇧V 同时冲突时出现，界面保存路径会校验冲突，不可达 |
+| 新建文档名以“.”开头 | 原版会写出隐藏文件，随后打开失败，且文件永不在吊栏显示 | 写盘前拒绝，提示“文档名称不能以“.”开头” | 刻意偏离：避免产生无法管理的隐藏文件 |
 | 原版小问题（照搬） | ①访问记录以文件名为键，同名替换/移出再放回继承旧访问时间；②剪贴板去重只比最新一条；③超长按字符数而非字节；④CSV 编码无尾换行；⑤JSON 日期编码在三个文件中不一致 | 同样照搬 | 为保证行为对等，不在本轮修正 |
+
+## 3.1 代码审查修复记录
+
+| # | 问题 | 处理与测试 |
+|---|---|---|
+| 1 | `NSApplication::activate()` 仅 macOS 14+，最低支持 13 | `add_files.rs`、`sleep_menu.rs` 改为 `activateIgnoringOtherApps(true)`（`#[allow(deprecated)]`），全仓已无 `.activate()` 调用于 NSApplication |
+| 2 | 只读源文件导入失败并留副本；截图重复导入 `X 2.png`… | `Store::import_file` 以只读方式设置修改时间，后续失败删除副本；`create` 记录失败同样删除。测试：`store::import_robustness::{read_only_source_can_be_imported_with_modified_time_set, failed_import_leaves_no_copy_behind, failed_create_leaves_no_file_behind}`、`screenshot::repeated_failed_screenshot_imports_never_create_numbered_copies` |
+| 3 | 唯一 NSTimer 只在默认模式，模态在借用内运行 | 定时器加入 `NSRunLoopCommonModes`；模态（关于、导入面板、新建命名框、错误提示）经 `dialogs::defer/modal_flow` 在借用之外运行。e2e“模态期间事件泵”：真实弹出错误框，模态期间写入命名剪贴板，断言 tick 仍把它记录（已验证：改回默认模式则该场景失败）。非交互模式下仍同步记录，不影响其他 e2e |
+| 4 | 以“.”开头的新建文档名 | 核心 `create_document` 写盘前拒绝（原版同样有问题，见第 3 节）。测试：`add_files::document_name_starting_with_dot_is_rejected_before_writing` |
+| 5 | 账本回滚失败时状态被覆盖、会话标志卡住 | 回滚持久化失败时 `cancel()` 并显示“截图记录无法读取，已暂停自动挂载；可用 ⌘V”。测试：`screenshot::tests::rollback_persist_failure_cancels_session_and_reports_ledger_unavailable` |
+| 6 | 开始录入不结束其他录入器、失焦残留导致保存误拒 | `begin_recording` 先结束同窗口其他录入器、拿不到第一响应者则不进入录入；保存前清理已失焦的录入器。e2e“设置窗口”新增断言（已验证去掉清理则失败） |
+| 7 | 剪贴板快捷键回落后不查冲突 | 照搬原版，不改代码，记入第 3 节 |
 
 ## 4. 未覆盖项（e2e/cargo test 无法自动化，列入 [docs/manual-checklist.md](docs/manual-checklist.md)）
 
@@ -62,7 +76,7 @@
 
 1. **解锁环境下的完整 key 窗口断言未在本次实跑**：本次验收全程锁屏，“吊栏成为 key 窗口”走降级分支（只断言 `canBecomeKeyWindow`）。解锁后的完整断言需主人解锁后跑一次 `accept.sh` 确认（清单第 62 项）。风险：若解锁环境下该断言仍会间歇失败，说明吊栏 `makeKeyWindow` 在非激活状态下确有时序问题，会影响真实 ⌘V、Esc。
 2. **e2e 里窗口最小化与成为 key 走降级路径**（发同一条通知，见“吊栏卡片”“打开编辑拖出移出”场景日志）：真实最小化恢复与真实 key 状态只能人工验证。
-3. **关于窗口为模态且在事件泵内运行**：显示期间所有 NSTimer 钩子（含睡眠同步、吊栏刷新、剪贴板轮询）暂停，关闭后补做；长时间不关“关于”会漏记剪贴板复制。
+3. **模态期间事件泵**：已修复（见审查修复记录第 3 条）；真实模态框的 tick 由 e2e“模态期间事件泵”断言，导入面板与新建命名框走同一路径但未单独自动化。
 4. **退出保护的委托重入放行**：右键“退出”路径依赖“先检查、后请求退出、委托在重入时放行”的约定；若以后有人在动作里新增会让 `check_quit` 与退出之间改变状态的逻辑，需同步调整。
 5. **muda 0.22 的主菜单**：predefined 项（撤销/剪切/复制/粘贴/全选）沿响应链发标准选择子；吊栏 `DropCanvas` 的 ⌘V 依赖“窗口视图层级先于主菜单处理按键”的 AppKit 行为，e2e 不能合成真实按键验证（清单第 24、11 项）。
 6. **e2e 依赖测试快捷键 F17/F18/F19 + ⌃⌥⌘ 未被占用，且不能并行跑多个实例**；本机若有其他应用占用会导致“测试快捷键应注册成功”失败。

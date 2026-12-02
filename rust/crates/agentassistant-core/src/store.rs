@@ -248,20 +248,31 @@ impl Store {
         let target = self.dir.join(&name);
         fs::copy(source, &target)
             .map_err(|e| CoreError::io(format!("无法导入文件 {source_name}"), e))?;
-        fs::OpenOptions::new()
-            .write(true)
-            .open(&target)
-            .and_then(|f| f.set_modified(at))
-            .map_err(|e| CoreError::io(format!("无法更新文件修改时间 {name}"), e))?;
-        self.record_access(&name, at)?;
+        // 只读方式打开即可设置修改时间（futimens 对文件属主不要求写权限）；
+        // 之后任一步失败都删除副本，避免留下无访问记录的文件。
+        let finish = (|| -> CoreResult<()> {
+            fs::File::open(&target)
+                .and_then(|f| f.set_modified(at))
+                .map_err(|e| CoreError::io(format!("无法更新文件修改时间 {name}"), e))?;
+            self.record_access(&name, at)
+        })();
+        if let Err(e) = finish {
+            let _ = fs::remove_file(&target);
+            return Err(e);
+        }
         Ok(name)
     }
 
     /// 新建：以重名避让后的文件名原子写入内容并记录访问。输出：实际文件名。
     pub fn create(&mut self, name: &str, data: &[u8], at: SystemTime) -> CoreResult<String> {
         let name = self.unique_name(name);
-        atomic_write(&self.dir.join(&name), data)?;
-        self.record_access(&name, at)?;
+        let path = self.dir.join(&name);
+        atomic_write(&path, data)?;
+        if let Err(e) = self.record_access(&name, at) {
+            // 重名避让保证这是新文件，失败时删掉以免留下无访问记录的孤儿
+            let _ = fs::remove_file(&path);
+            return Err(e);
+        }
         Ok(name)
     }
 

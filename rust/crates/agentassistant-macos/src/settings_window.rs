@@ -135,13 +135,46 @@ impl ShortcutRecorder {
         self.ivars().recording.get()
     }
 
-    /// 进入录入（点击效果）：标题改为提示，并成为窗口的第一响应者以接收按键。
+    /// 进入录入（点击效果）：先结束同一窗口里其他录入器的录入，标题改为提示，
+    /// 并成为窗口的第一响应者以接收按键；拿不到第一响应者则不进入录入。
     pub fn begin_recording(&self) {
+        if let Some(content) = self.window().and_then(|w| w.contentView()) {
+            for view in content.subviews().iter() {
+                if let Some(other) = view.downcast_ref::<ShortcutRecorder>() {
+                    if !std::ptr::eq(other, self) {
+                        other.end_recording();
+                    }
+                }
+            }
+        }
         self.ivars().recording.set(true);
         self.setTitle(&NSString::from_str("请按快捷键…"));
-        if let Some(window) = self.window() {
-            window.makeFirstResponder(Some(self));
+        let focused = self
+            .window()
+            .is_some_and(|window| window.makeFirstResponder(Some(self)));
+        if !focused {
+            self.end_recording();
         }
+    }
+
+    /// 是否是其窗口当前的第一响应者。
+    fn is_first_responder(&self) -> bool {
+        self.window()
+            .and_then(|w| w.firstResponder())
+            .is_some_and(|r| std::ptr::addr_eq(Retained::as_ptr(&r), self as *const Self))
+    }
+
+    /// 录入标志在、却已不是第一响应者（失焦未通知到位）时结束录入。
+    fn end_recording_if_unfocused(&self) {
+        if self.is_recording() && !self.is_first_responder() {
+            self.end_recording();
+        }
+    }
+
+    /// e2e 用：只置录入标志，不取得焦点，制造“状态与焦点不一致”。
+    #[allow(dead_code)]
+    pub fn force_recording_flag_for_e2e(&self) {
+        self.ivars().recording.set(true);
     }
 
     /// 退出录入并还原标题。
@@ -348,6 +381,9 @@ fn on_save(app: &mut App) {
     let Some(controls) = app.settings_window.controls() else {
         return;
     };
+    for recorder in &controls.recorders {
+        recorder.end_recording_if_unfocused();
+    }
     if controls.recorders.iter().any(|r| r.is_recording()) {
         set_message(&controls, RECORDING_MESSAGE);
         return;

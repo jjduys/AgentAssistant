@@ -99,6 +99,10 @@ impl Assistant {
         }
         let at = self.ports.clock.now();
         let name = new_document_file_name(input_name, ext);
+        // 以“.”开头会写出隐藏文件：打开失败且永不在吊栏出现。原版有同样问题，这里在写盘前拒绝。
+        if name.starts_with('.') {
+            return Err(CoreError::user("文档名称不能以“.”开头"));
+        }
         self.store
             .create(&name, new_document_initial_content(ext).as_bytes(), at)
     }

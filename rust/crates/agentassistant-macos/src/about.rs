@@ -45,6 +45,10 @@ pub fn show(app: &mut App) {
         },
     );
     app.trigger.set_block(TriggerBlock::About, true);
-    dialogs::show_info(app.mtm, &info.title, &info.body);
-    app.trigger.set_block(TriggerBlock::About, false);
+    // 模态在 with_app 借用之外显示（模态期间事件泵照常运行），关闭后再解除触发角屏蔽。
+    dialogs::modal_flow(
+        app,
+        move |mtm| dialogs::show_info(mtm, &info.title, &info.body),
+        |app, ()| app.trigger.set_block(TriggerBlock::About, false),
+    );
 }

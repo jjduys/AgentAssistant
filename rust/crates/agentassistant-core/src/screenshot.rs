@@ -380,9 +380,13 @@ impl ScreenshotReceiver {
                 self.processed.remove(id);
             }
             if self.persist().is_err() {
+                // 账本回滚失败：磁盘上仍记着“已处理”，暂停自动挂载并结束会话，状态说明账本不可用
                 self.history_ready = false;
+                self.cancel();
+                self.status = STATUS_LEDGER_UNREADABLE.to_string();
+            } else {
+                self.status = STATUS_IMPORT_FAILED.to_string();
             }
-            self.status = STATUS_IMPORT_FAILED.to_string();
         }
     }
 
@@ -480,5 +484,50 @@ fn render_number(value: f64) -> String {
         format!("{}", value as i64)
     } else {
         serde_json::Number::from_f64(value).map_or("0".to_string(), |n| n.to_string())
+    }
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use super::*;
+    use crate::data_root::DataRoot;
+    use crate::testing::{fake_ports, FakeImages, MemoryScreenshotEnv, TempDir};
+
+    /// 导入失败且账本回滚也失败：必须结束会话，并显示“账本不可用”文案，而不是“可用 ⌘V 重试”。
+    #[test]
+    fn rollback_persist_failure_cancels_session_and_reports_ledger_unavailable() {
+        let tmp = TempDir::new("shot-rollback");
+        let root = DataRoot::new(tmp.path().join("root"));
+        let ports = fake_ports();
+        let ctx = OpenContext {
+            root: &root,
+            ports: &ports,
+        };
+        let mut rx = ScreenshotReceiver::open(&ctx).unwrap();
+        let env = MemoryScreenshotEnv::default();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        rx.begin(
+            &env,
+            now,
+            SessionRequest {
+                clipboard_requested: Some(true),
+                ..SessionRequest::default()
+            },
+        );
+        assert!(rx.session_active());
+        let snapshot = ClipboardSnapshot {
+            change_count: 7,
+            types: vec!["public.png".into()],
+            png: Some(b"\x89PNG\r\n\x1a\nAAAA".to_vec()),
+        };
+        let ledger = root.screenshot_ledger();
+        // 导入动作里把账本路径换成目录，使回滚时的持久化失败，并返回导入失败
+        rx.receive_clipboard(&env, &FakeImages::default(), now, &snapshot, &mut |_| {
+            fs::remove_file(&ledger).unwrap();
+            fs::create_dir(&ledger).unwrap();
+            false
+        });
+        assert!(!rx.session_active(), "会话必须被取消");
+        assert_eq!(rx.status(), STATUS_LEDGER_UNREADABLE);
     }
 }
