@@ -1,0 +1,461 @@
+//! e2e 场景·打开、编辑、拖出与移出（任务单 04）：断言读取真实 AppKit 窗口与卡片视图。
+//! 回收站在 e2e 里是内存实现（文件从存储目录消失即可，不污染真实废纸篓）。
+//! 真实拖到访达列入人工清单。
+
+use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, SystemTime};
+
+use super::{ensure, E2e, E2eResult};
+use crate::app::actions;
+use crate::dialogs;
+use crate::editor;
+use crate::hotkeys::HotkeyRole;
+
+/// 1×1 透明 PNG（能被 NSImage 解码）。
+const TINY_PNG: [u8; 70] = [
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA, 0x63, 0x64, 0x60, 0xF8, 0x5F,
+    0x0F, 0x00, 0x02, 0x87, 0x01, 0x80, 0xEB, 0x47, 0xBA, 0x92, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+pub fn run(e: &mut E2e) -> E2eResult {
+    let result = scenarios(e);
+    cleanup(e);
+    result
+}
+
+fn scenarios(e: &mut E2e) -> E2eResult {
+    ensure!(
+        e.app(|app| app.hotkeys.is_registered(HotkeyRole::Latest)),
+        "打开最近文件的快捷键应已注册"
+    );
+    empty_store_opens_shelf(e)?;
+    open_latest_text_and_restore(e)?;
+    open_image_preview(e)?;
+    same_file_single_window(e)?;
+    edit_saves_to_disk(e)?;
+    hot_reload_when_clean(e)?;
+    became_key_updates_order(e)?;
+    unsupported_encoding(e)?;
+    drag_source_and_hover(e)?;
+    remove_card(e)?;
+    save_failure_blocks_close_and_remove(e)?;
+    Ok(())
+}
+
+/// 写入文件并把访问时间记为“现在 + 偏移秒”（负为过去）。
+fn seed(e: &E2e, name: &str, contents: &[u8], offset_secs: i64) -> E2eResult {
+    std::fs::write(e.root().files_dir().join(name), contents)
+        .map_err(|err| format!("写入 {name} 失败：{err}"))?;
+    let now = SystemTime::now();
+    let at = if offset_secs >= 0 {
+        now + Duration::from_secs(offset_secs as u64)
+    } else {
+        now - Duration::from_secs(offset_secs.unsigned_abs())
+    };
+    e.app(|app| app.assistant.record_access_at(name, at))
+        .map_err(|err| format!("记录访问失败：{err}"))
+}
+
+fn disk(e: &E2e, name: &str) -> String {
+    std::fs::read_to_string(e.root().files_dir().join(name)).unwrap_or_default()
+}
+
+/// 吊栏卡片顺序（左旧右新）。
+fn shelf_names(e: &E2e) -> Vec<String> {
+    e.app(|app| {
+        app.assistant
+            .shelf_view()
+            .map(|v| v.cards.into_iter().map(|c| c.name).collect())
+            .unwrap_or_default()
+    })
+}
+
+/// 等某文件窗口出现。
+fn wait_window(e: &E2e, name: &str) -> E2eResult {
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.has_window(name)),
+        "应出现 {name} 的窗口"
+    );
+    Ok(())
+}
+
+/// 关闭某文件窗口（走 performClose，即用户点关闭按钮的路径）。
+fn close_window(e: &E2e, name: &str) -> E2eResult {
+    if let Some(window) = e.app(|app| app.editors.window(name)) {
+        window.performClose(None);
+        ensure!(
+            e.wait_until(2.0, |app| !app.editors.has_window(name)),
+            "关闭 {name} 的窗口后应从表中移除"
+        );
+    }
+    Ok(())
+}
+
+fn cleanup(e: &E2e) {
+    let names: Vec<String> = e.app(|app| {
+        ["note.txt", "p.png", "edit.txt", "gbk.txt", "late.txt"]
+            .iter()
+            .filter(|n| app.editors.has_window(n))
+            .map(|n| n.to_string())
+            .collect()
+    });
+    // 恢复可能被改成只读的存储目录
+    let _ = std::fs::set_permissions(
+        e.root().files_dir(),
+        std::fs::Permissions::from_mode(0o755),
+    );
+    for name in names {
+        let _ = close_window(e, &name);
+    }
+    e.app(actions::hide_shelf);
+    let _ = e.clear_files();
+}
+
+fn empty_store_opens_shelf(e: &E2e) -> E2eResult {
+    e.clear_files()?;
+    e.app(editor::open_latest);
+    ensure!(
+        e.wait_until(1.0, |app| app.shelf.is_visible()),
+        "没有文件时打开最近文件应展开吊栏"
+    );
+    ensure!(
+        e.app(|app| app.editors.window_count()) == 0,
+        "没有文件时不应建窗口"
+    );
+    e.app(actions::hide_shelf);
+    Ok(())
+}
+
+fn open_latest_text_and_restore(e: &E2e) -> E2eResult {
+    e.clear_files()?;
+    seed(e, "older.txt", b"older", -100)?;
+    seed(e, "note.txt", "第一行\n第二行".as_bytes(), -50)?;
+    e.app(editor::open_latest);
+    wait_window(e, "note.txt")?;
+    ensure!(
+        e.app(|app| app.editors.window_count()) == 1,
+        "应只有最近文件一个窗口"
+    );
+    ensure!(
+        e.app(|app| app.editors.text_of("note.txt")) == Some("第一行\n第二行".to_string()),
+        "窗口应载入文件全文"
+    );
+    let window = e.app(|app| app.editors.window("note.txt")).unwrap();
+    let min = window.minSize();
+    ensure!(
+        min.width == 620.0 && min.height == 420.0,
+        "最小尺寸应为 620×420，实际 {}×{}",
+        min.width,
+        min.height
+    );
+    let content = window.contentRectForFrameRect(window.frame()).size;
+    ensure!(
+        content.width == 1000.0 && content.height == 720.0,
+        "初始内容尺寸应为 1000×720，实际 {}×{}",
+        content.width,
+        content.height
+    );
+    ensure!(window.title().to_string() == "note.txt", "窗口标题应为文件名");
+    ensure!(
+        !e.app(|app| app.shelf.is_visible()),
+        "打开文件后吊栏应收起"
+    );
+
+    window.miniaturize(None);
+    ensure!(
+        e.wait_until(3.0, |_| window.isMiniaturized()),
+        "窗口应能最小化"
+    );
+    e.app(editor::open_latest);
+    ensure!(
+        e.wait_until(3.0, |_| !window.isMiniaturized()),
+        "再次打开应恢复最小化的窗口"
+    );
+    ensure!(
+        e.app(|app| app.editors.window_count()) == 1,
+        "恢复窗口不应新建窗口"
+    );
+    Ok(())
+}
+
+fn open_image_preview(e: &E2e) -> E2eResult {
+    seed(e, "p.png", &TINY_PNG, -10)?;
+    e.app(editor::open_latest);
+    wait_window(e, "p.png")?;
+    ensure!(
+        e.app(|app| app.editors.image_loaded("p.png")) == Some(true),
+        "图片窗口应含已载入图片的图片视图"
+    );
+    ensure!(
+        e.app(|app| app.editors.text_of("p.png")).is_none(),
+        "图片窗口不应是文本编辑窗口"
+    );
+    Ok(())
+}
+
+fn same_file_single_window(e: &E2e) -> E2eResult {
+    let before = e.app(|app| app.editors.window_count());
+    for _ in 0..2 {
+        e.app(|app| editor::open_file(app, "note.txt"));
+        e.spin(0.1);
+    }
+    ensure!(
+        e.app(|app| app.editors.window_count()) == before,
+        "同一文件重复打开不应新建窗口"
+    );
+    Ok(())
+}
+
+fn edit_saves_to_disk(e: &E2e) -> E2eResult {
+    e.app(|app| app.editors.type_text("note.txt", "改过的内容\n中文 ✓"));
+    ensure!(
+        disk(e, "note.txt") == "第一行\n第二行",
+        "停顿 0.35 秒之前不应落盘"
+    );
+    ensure!(
+        e.app(|app| app.editors.is_dirty("note.txt")) == Some(true),
+        "改动后应标记未保存"
+    );
+    ensure!(
+        e.wait_until(2.0, |_| disk(e, "note.txt") == "改过的内容\n中文 ✓"),
+        "编辑停顿后磁盘内容应与窗口一致，实际 {:?}",
+        disk(e, "note.txt")
+    );
+    ensure!(
+        e.wait_until(1.0, |app| app.editors.is_dirty("note.txt") == Some(false)),
+        "保存后应清除未保存标记"
+    );
+    let status = e.app(|app| app.editors.status_of("note.txt")).unwrap();
+    ensure!(
+        status.starts_with("已自动保存") && status.ends_with("UTF-8"),
+        "状态行应显示已自动保存，实际 {status:?}"
+    );
+    ensure!(
+        !disk(e, "note.txt").starts_with('\u{FEFF}'),
+        "应保存为无 BOM 的 UTF-8"
+    );
+    Ok(())
+}
+
+fn hot_reload_when_clean(e: &E2e) -> E2eResult {
+    // 外部（如剪贴板历史）改写磁盘内容：无未保存改动 → 窗口自动载入
+    std::fs::write(e.root().files_dir().join("note.txt"), "外部写入")
+        .map_err(|err| err.to_string())?;
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.text_of("note.txt")
+            == Some("外部写入".to_string())),
+        "无未保存改动时应热重载磁盘内容"
+    );
+    // 有未保存改动时不覆盖
+    e.app(|app| app.editors.type_text("note.txt", "本地未保存"));
+    std::fs::write(e.root().files_dir().join("note.txt"), "又一次外部写入")
+        .map_err(|err| err.to_string())?;
+    e.spin(0.2);
+    ensure!(
+        e.app(|app| app.editors.text_of("note.txt")) == Some("本地未保存".to_string()),
+        "有未保存改动时不应被磁盘内容覆盖"
+    );
+    ensure!(
+        e.wait_until(2.0, |_| disk(e, "note.txt") == "本地未保存"),
+        "未保存改动应在停顿后保存"
+    );
+    Ok(())
+}
+
+fn became_key_updates_order(e: &E2e) -> E2eResult {
+    // 此刻最新是刚保存的 note.txt；让 p.png 窗口成为前台后它应成为最新
+    ensure!(
+        shelf_names(e).last().map(String::as_str) == Some("note.txt"),
+        "保存后 note.txt 应是最新，实际 {:?}",
+        shelf_names(e)
+    );
+    let window = e.app(|app| app.editors.window("p.png")).unwrap();
+    window.makeKeyAndOrderFront(None);
+    ensure!(
+        e.wait_until(3.0, |_| shelf_names(e).last().map(String::as_str)
+            == Some("p.png")),
+        "窗口成为前台后访问顺序应更新，实际 {:?}",
+        shelf_names(e)
+    );
+    Ok(())
+}
+
+fn unsupported_encoding(e: &E2e) -> E2eResult {
+    seed(e, "gbk.txt", &[0xC4, 0xE3, 0xBA, 0xC3], -5)?;
+    let _ = dialogs::take_recorded();
+    e.app(|app| editor::open_file(app, "gbk.txt"));
+    let recorded = dialogs::take_recorded();
+    ensure!(
+        recorded == vec!["文件不是 UTF-8 或带 BOM 的 UTF-16 文本。请转换编码后导入。".to_string()],
+        "编码不支持应提示，实际 {recorded:?}"
+    );
+    ensure!(
+        !e.app(|app| app.editors.has_window("gbk.txt")),
+        "编码不支持不应建窗口"
+    );
+    ensure!(
+        e.app(|app| app.shelf.is_visible()),
+        "打开失败后应展开吊栏"
+    );
+    e.app(actions::hide_shelf);
+    Ok(())
+}
+
+/// 在吊栏上找到某文件的卡片后执行操作。
+fn with_card<R>(e: &E2e, name: &str, f: impl FnOnce(&crate::shelf::Card) -> R) -> Option<R> {
+    e.app(|app| app.shelf.cards().iter().find(|c| c.title() == name).map(f))
+}
+
+fn show_shelf(e: &E2e) -> E2eResult {
+    e.app(actions::show_shelf);
+    ensure!(
+        e.wait_until(1.0, |app| app.shelf.is_visible()),
+        "展开后吊栏应可见"
+    );
+    Ok(())
+}
+
+fn drag_source_and_hover(e: &E2e) -> E2eResult {
+    show_shelf(e)?;
+    let config = with_card(e, "note.txt", |c| c.drag_source_config())
+        .ok_or("吊栏上应有 note.txt 卡片")?;
+    ensure!(config.is_dragging_source, "卡片应是拖拽源");
+    ensure!(config.mask_is_copy, "拖拽操作掩码应为复制");
+    ensure!(config.item_is_file_url, "拖出项应是文件 URL");
+    let expected = e.root().files_dir().join("note.txt");
+    ensure!(
+        std::fs::canonicalize(&config.item_path).ok() == std::fs::canonicalize(&expected).ok(),
+        "拖出的文件 URL 应指向托管文件，实际 {}",
+        config.item_path
+    );
+
+    ensure!(
+        with_card(e, "note.txt", |c| c.close_button_hidden()) == Some(true),
+        "未悬停时 × 应隐藏"
+    );
+    with_card(e, "note.txt", |c| c.set_hovered(true));
+    ensure!(
+        with_card(e, "note.txt", |c| c.close_button_hidden()) == Some(false),
+        "悬停时应显示 ×"
+    );
+    with_card(e, "note.txt", |c| c.set_hovered(false));
+    ensure!(
+        with_card(e, "note.txt", |c| c.close_button_hidden()) == Some(true),
+        "移开后 × 应隐藏"
+    );
+
+    // 点击卡片 = 打开（已有窗口则复用，并收起吊栏）
+    let windows = e.app(|app| app.editors.window_count());
+    with_card(e, "note.txt", |c| c.click());
+    ensure!(
+        e.wait_until(1.0, |app| !app.shelf.is_visible()),
+        "点击卡片后吊栏应收起"
+    );
+    ensure!(
+        e.app(|app| app.editors.window_count()) == windows,
+        "点击已打开文件的卡片不应新建窗口"
+    );
+    Ok(())
+}
+
+fn remove_card(e: &E2e) -> E2eResult {
+    // p.png 有预览窗口：点 × → 文件移出、窗口关闭、卡片消失；访问记录不变
+    show_shelf(e)?;
+    let history = e.root().files_dir().join(".access-history.json");
+    let before = std::fs::read(&history).map_err(|err| err.to_string())?;
+    with_card(e, "p.png", |c| c.click_close()).ok_or("吊栏上应有 p.png 卡片")?;
+    ensure!(
+        e.wait_until(2.0, |_| !e
+            .root()
+            .files_dir()
+            .join("p.png")
+            .exists()),
+        "移出后文件应离开存储目录"
+    );
+    ensure!(
+        e.wait_until(2.0, |app| !app.editors.has_window("p.png")),
+        "移出后对应窗口应关闭"
+    );
+    ensure!(
+        e.wait_until(2.0, |app| !app.shelf.card_titles().contains(&"p.png".to_string())),
+        "移出后吊栏应不再有该卡片"
+    );
+    ensure!(
+        std::fs::read(&history).map_err(|err| err.to_string())? == before,
+        "移出不应改访问记录"
+    );
+    e.app(actions::hide_shelf);
+    Ok(())
+}
+
+fn save_failure_blocks_close_and_remove(e: &E2e) -> E2eResult {
+    seed(e, "edit.txt", "原文".as_bytes(), -1)?;
+    e.app(|app| editor::open_file(app, "edit.txt"));
+    wait_window(e, "edit.txt")?;
+    let dir = e.root().files_dir();
+    let set_mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode));
+
+    // 存储目录只读：保存失败
+    set_mode(0o555).map_err(|err| err.to_string())?;
+    let _ = dialogs::take_recorded();
+    e.app(|app| app.editors.type_text("edit.txt", "改了但存不下"));
+    ensure!(
+        e.wait_until(2.0, |app| app
+            .editors
+            .status_of("edit.txt")
+            .is_some_and(|s| s.starts_with("保存失败："))),
+        "保存失败应在窗口内显示，实际 {:?}",
+        e.app(|app| app.editors.status_of("edit.txt"))
+    );
+    ensure!(
+        e.app(|app| app.editors.is_dirty("edit.txt")) == Some(true),
+        "保存失败后改动仍应标记未保存"
+    );
+
+    // 关闭被拦下
+    let window = e.app(|app| app.editors.window("edit.txt")).unwrap();
+    window.performClose(None);
+    e.spin(0.2);
+    ensure!(
+        e.app(|app| app.editors.has_window("edit.txt")),
+        "保存失败时窗口不应关闭"
+    );
+    let recorded = dialogs::take_recorded();
+    ensure!(
+        recorded.contains(
+            &"文件尚未保存，窗口将保留。请检查存储目录和可用空间，然后重试。".to_string()
+        ),
+        "应提示窗口将保留，实际 {recorded:?}"
+    );
+
+    // 移出被拦下：提示、文件与窗口保持原状
+    show_shelf(e)?;
+    with_card(e, "edit.txt", |c| c.click_close()).ok_or("吊栏上应有 edit.txt 卡片")?;
+    ensure!(
+        e.wait_until(2.0, |_| dialogs::take_recorded()
+            .contains(&"当前修改保存失败，请先处理编辑窗口。".to_string())),
+        "移出前保存失败应提示"
+    );
+    ensure!(
+        dir.join("edit.txt").exists() && e.app(|app| app.editors.has_window("edit.txt")),
+        "保存失败时不应移出，窗口也应保留"
+    );
+
+    // 恢复可写：关闭时强制保存并成功
+    set_mode(0o755).map_err(|err| err.to_string())?;
+    window.performClose(None);
+    ensure!(
+        e.wait_until(2.0, |app| !app.editors.has_window("edit.txt")),
+        "可写后关闭窗口应成功"
+    );
+    ensure!(
+        disk(e, "edit.txt") == "改了但存不下",
+        "关闭前应强制保存，实际 {:?}",
+        disk(e, "edit.txt")
+    );
+    e.app(actions::hide_shelf);
+    Ok(())
+}

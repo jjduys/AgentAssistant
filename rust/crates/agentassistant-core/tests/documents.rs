@@ -203,3 +203,14 @@ fn 拒绝带目录部分或隐藏的文件名() {
     assert!(a.save_text("a/b.txt", "x").is_err());
     assert!(a.remove_file("../x.txt").is_err());
 }
+
+#[test]
+fn 访问记录让文件成为最新() {
+    let f = Fixture::new();
+    f.write("a.txt", "一");
+    f.write("b.txt", "二");
+    let mut a = f.open();
+    f.clock.advance(Duration::from_secs(10));
+    a.touch_file("a.txt").unwrap();
+    assert_eq!(shelf_names(&a).last().unwrap(), "a.txt");
+}

@@ -31,6 +31,8 @@ pub fn system_ports() -> Ports {
 /// （命令执行绝不触达真实 pmset / osascript）。
 pub fn e2e_ports() -> Ports {
     Ports {
+        // 内存回收站：文件离开存储目录即可，不往真实废纸篓扔东西。
+        trash: Arc::new(agentassistant_core::testing::MemoryTrash::default()),
         commands: Arc::new(command::e2e_power()),
         ..system_ports()
     }

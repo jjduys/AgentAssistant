@@ -93,6 +93,13 @@ impl Assistant {
         }
     }
 
+    /// 把文件记为刚被访问（编辑窗口成为前台、卡片拖出被接收），时间取时钟当前时刻。
+    pub fn touch_file(&mut self, name: &str) -> CoreResult<()> {
+        let name = Self::checked_name(name)?;
+        let now = self.ports.clock.now();
+        self.store.record_access(name, now)
+    }
+
     /// 保存文本：UTF-8（无 BOM）原子写入，并把该文件记为刚访问。
     pub fn save_text(&mut self, name: &str, text: &str) -> CoreResult<()> {
         let name = Self::checked_name(name)?;

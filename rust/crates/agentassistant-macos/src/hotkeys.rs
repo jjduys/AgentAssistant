@@ -15,12 +15,15 @@ use crate::app::{actions, App};
 pub enum HotkeyRole {
     /// 展开 / 收起吊栏。
     Shelf,
+    /// 打开最近文件（⌃⌥Return；没有文件时展开吊栏）。
+    Latest,
 }
 
 /// 角色 → 动作。
 fn action_for(role: HotkeyRole) -> fn(&mut App) {
     match role {
         HotkeyRole::Shelf => actions::toggle_shelf,
+        HotkeyRole::Latest => crate::editor::open_latest,
     }
 }
 
@@ -34,7 +37,10 @@ impl HotkeyPlan {
     pub fn production() -> Self {
         let ctrl_opt = Some(Modifiers::CONTROL | Modifiers::ALT);
         Self {
-            bindings: vec![(HotkeyRole::Shelf, HotKey::new(ctrl_opt, Code::Space))],
+            bindings: vec![
+                (HotkeyRole::Shelf, HotKey::new(ctrl_opt, Code::Space)),
+                (HotkeyRole::Latest, HotKey::new(ctrl_opt, Code::Enter)),
+            ],
         }
     }
 
@@ -42,7 +48,10 @@ impl HotkeyPlan {
     pub fn e2e() -> Self {
         let test_mods = Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META);
         Self {
-            bindings: vec![(HotkeyRole::Shelf, HotKey::new(test_mods, Code::F17))],
+            bindings: vec![
+                (HotkeyRole::Shelf, HotKey::new(test_mods, Code::F17)),
+                (HotkeyRole::Latest, HotKey::new(test_mods, Code::F18)),
+            ],
         }
     }
 }

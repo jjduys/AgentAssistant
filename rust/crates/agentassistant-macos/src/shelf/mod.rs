@@ -21,7 +21,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use crate::app::App;
-use card::Card;
+pub use card::Card;
 
 /// 可见时刷新卡片的间隔（用户故事 18）。
 const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
