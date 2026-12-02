@@ -56,7 +56,7 @@ pub fn local_stamp(unix_secs: i64, utc_offset_secs: i64) -> String {
 }
 
 /// 自 1970-01-01 起的天数转公历年月日（Howard Hinnant 的 civil_from_days 算法）。
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);

@@ -20,6 +20,7 @@ mod shelf;
 mod sleep;
 mod trigger;
 
+pub use crate::clipboard::{ClipboardEntry, ClipboardSnapshot};
 pub use documents::OpenTarget;
 pub use files::{AddReport, PasteContent, NOTHING_TO_ADD_MESSAGE};
 pub use trigger::{PointerSample, ShelfSignal};
@@ -48,7 +49,6 @@ pub struct Assistant {
     pub(crate) store: store::Store,
     #[allow(dead_code)] // 任务单 02/05 接入
     pub(crate) shelf: shelf_policy::ShelfState,
-    #[allow(dead_code)] // 任务单 07 接入
     pub(crate) clipboard: clip::ClipboardHistory,
     #[allow(dead_code)] // 任务单 09 接入
     pub(crate) screenshot: shot::ScreenshotReceiver,

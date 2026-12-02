@@ -114,13 +114,17 @@ impl Assistant {
 
     /// 移出托管文件：交给回收站接口；不改访问记录。
     /// 失败（文件缺失、回收站报错）时返回错误，文件保持原状。
-    /// 注意：移出剪贴板历史文件时还要清空其隐藏记录，由任务单 07 在此追加。
+    /// 移出剪贴板历史文件成功后同时清空其隐藏记录，复制过的内容不会被后续写入“复活”。
     pub fn remove_file(&mut self, name: &str) -> CoreResult<()> {
         let name = Self::checked_name(name)?;
         let path = self.store.path_of(name);
         self.ports
             .trash
             .move_to_trash(&path)
-            .map_err(|e| CoreError::io(format!("无法把 {name} 移到废纸篓"), e))
+            .map_err(|e| CoreError::io(format!("无法把 {name} 移到废纸篓"), e))?;
+        if name == crate::store::CLIPBOARD_HISTORY_FILE_NAME {
+            self.clipboard.clear()?;
+        }
+        Ok(())
     }
 }

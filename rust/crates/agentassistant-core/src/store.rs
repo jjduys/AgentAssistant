@@ -329,7 +329,7 @@ pub fn decode_text(bytes: &[u8]) -> CoreResult<String> {
 }
 
 /// 原子写：先写同目录隐藏临时文件再改名，失败时清理临时文件。
-fn atomic_write(path: &Path, bytes: &[u8]) -> CoreResult<()> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> CoreResult<()> {
     let file_name = path
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
