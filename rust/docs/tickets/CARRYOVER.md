@@ -15,3 +15,12 @@
 
 - [10] 状态行 tooltip 未显示（muda 0.22 无接口），核心已有 `sleep_status_tooltip()`。
 - [全部] e2e 的“点击菜单”是直接调用动作函数；菜单只在显示特征变化时重建。
+
+## 来自 05（触发角与自动收起）
+
+- [03] 弹出吊栏“＋”菜单前后调用 `app.trigger.set_block(TriggerBlock::AddMenu, true/false)`。
+- [03/04] 拖入、拖出开始/结束时调用 `app.assistant.set_dragging(bool)`（拖拽中不自动收起）。
+- [08/10] 设置窗口、关于窗口显示/关闭时调用 `set_block(TriggerBlock::Settings/About, ..)`；`TriggerBlock::About` 目前带 `#[allow(dead_code)]`，10 接线后去掉。
+- [08] 触发角改变时调用门面已有的 `set_trigger_corner`。
+- [全部/10] e2e 总时长已约 36 秒（触发场景真实等待 3 秒倒计时），看门狗上限 90 秒；新增场景避免真实长等待，10 视情况把收起时钟改为可注入时间以压缩 e2e。
+- [全部] 外部点击、Esc 在 e2e 中是直接调用处理函数，未合成系统事件；真实点击列入人工清单。
