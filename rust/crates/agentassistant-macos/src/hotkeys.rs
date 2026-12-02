@@ -3,10 +3,15 @@
 //!
 //! 角色与动作：Shelf → 展开/收起吊栏（01）；Latest → 打开最近文件（04）；Clipboard → 打开剪贴板历史（07）。
 //! 加角色：在 [`HotkeyRole`] 加变体、在 [`action_for`] 绑定动作、在两个计划里给出按键。
-//! 任务单 08 会把核心设置里的快捷键（Carbon 键码）换算成这里的 `HotKey`，并实现设置窗口期间的注销/重注册。
+//! 普通模式的按键来自核心设置（Carbon 键码换算成 `HotKey`，见 [`hotkey_for`]）；设置窗口打开期间 `suspend`，
+//! 关闭后 `reload`（见 `settings_window.rs`）。
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+
+use agentassistant_core::settings::{
+    AppSettings, KeyboardShortcut, MOD_COMMAND, MOD_CONTROL, MOD_OPTION, MOD_SHIFT,
+};
 
 use crate::app::{actions, App};
 
@@ -30,40 +35,184 @@ fn action_for(role: HotkeyRole) -> fn(&mut App) {
     }
 }
 
+/// 计划里的一个按键绑定。
+#[derive(Clone)]
+pub struct PlanBinding {
+    pub role: HotkeyRole,
+    /// 要注册的按键；`None` 表示无法表示（设置里的键码没有对应的按键），按“不可用”处理。
+    pub hotkey: Option<HotKey>,
+    /// 菜单里显示的快捷键；`None` 时由按键本身推出。
+    pub label: Option<String>,
+}
+
 /// 要注册的快捷键清单。
+#[derive(Clone)]
 pub struct HotkeyPlan {
-    pub bindings: Vec<(HotkeyRole, HotKey)>,
+    pub bindings: Vec<PlanBinding>,
 }
 
 impl HotkeyPlan {
-    /// 普通模式默认：⌃⌥Space。
-    pub fn production() -> Self {
-        let ctrl_opt = Some(Modifiers::CONTROL | Modifiers::ALT);
+    /// 按设置里的三个快捷键构建（普通模式）。输入：当前设置。
+    pub fn from_settings(settings: &AppSettings) -> Self {
+        let bind = |role, shortcut: &KeyboardShortcut| PlanBinding {
+            role,
+            hotkey: hotkey_for(shortcut),
+            label: Some(shortcut.display()),
+        };
         Self {
             bindings: vec![
-                (HotkeyRole::Shelf, HotKey::new(ctrl_opt, Code::Space)),
-                (HotkeyRole::Latest, HotKey::new(ctrl_opt, Code::Enter)),
-                (HotkeyRole::Clipboard, HotKey::new(ctrl_opt, Code::KeyV)),
+                bind(HotkeyRole::Shelf, &settings.shelf_shortcut),
+                bind(HotkeyRole::Latest, &settings.latest_shortcut),
+                bind(HotkeyRole::Clipboard, &settings.clipboard_shortcut),
             ],
         }
     }
 
     /// e2e：F17/F18/F19 + ⌃⌥⌘，避免与正在运行的正式版（或 Swift 版）冲突。
+    /// 与设置无关：e2e 里保存设置不会改变实际注册的按键。
     pub fn e2e() -> Self {
         let test_mods = Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META);
+        let bind = |role, code| PlanBinding {
+            role,
+            hotkey: Some(HotKey::new(test_mods, code)),
+            label: None,
+        };
         Self {
             bindings: vec![
-                (HotkeyRole::Shelf, HotKey::new(test_mods, Code::F17)),
-                (HotkeyRole::Latest, HotKey::new(test_mods, Code::F18)),
-                (HotkeyRole::Clipboard, HotKey::new(test_mods, Code::F19)),
+                bind(HotkeyRole::Shelf, Code::F17),
+                bind(HotkeyRole::Latest, Code::F18),
+                bind(HotkeyRole::Clipboard, Code::F19),
             ],
         }
     }
 }
 
+/// 设置里的快捷键 → global-hotkey 的按键；键码没有对应按键时为 `None`。
+pub fn hotkey_for(shortcut: &KeyboardShortcut) -> Option<HotKey> {
+    let code = code_for_key_code(shortcut.key_code)?;
+    let mut mods = Modifiers::empty();
+    for (bit, flag) in [
+        (MOD_CONTROL, Modifiers::CONTROL),
+        (MOD_OPTION, Modifiers::ALT),
+        (MOD_SHIFT, Modifiers::SHIFT),
+        (MOD_COMMAND, Modifiers::META),
+    ] {
+        if shortcut.modifiers & bit != 0 {
+            mods |= flag;
+        }
+    }
+    Some(HotKey::new(Some(mods), code))
+}
+
+/// macOS 虚拟键码（Carbon `kVK_*`）→ 按键。
+fn code_for_key_code(key_code: u32) -> Option<Code> {
+    Some(match key_code {
+        0 => Code::KeyA,
+        1 => Code::KeyS,
+        2 => Code::KeyD,
+        3 => Code::KeyF,
+        4 => Code::KeyH,
+        5 => Code::KeyG,
+        6 => Code::KeyZ,
+        7 => Code::KeyX,
+        8 => Code::KeyC,
+        9 => Code::KeyV,
+        11 => Code::KeyB,
+        12 => Code::KeyQ,
+        13 => Code::KeyW,
+        14 => Code::KeyE,
+        15 => Code::KeyR,
+        16 => Code::KeyY,
+        17 => Code::KeyT,
+        18 => Code::Digit1,
+        19 => Code::Digit2,
+        20 => Code::Digit3,
+        21 => Code::Digit4,
+        22 => Code::Digit6,
+        23 => Code::Digit5,
+        24 => Code::Equal,
+        25 => Code::Digit9,
+        26 => Code::Digit7,
+        27 => Code::Minus,
+        28 => Code::Digit8,
+        29 => Code::Digit0,
+        30 => Code::BracketRight,
+        31 => Code::KeyO,
+        32 => Code::KeyU,
+        33 => Code::BracketLeft,
+        34 => Code::KeyI,
+        35 => Code::KeyP,
+        36 => Code::Enter,
+        37 => Code::KeyL,
+        38 => Code::KeyJ,
+        39 => Code::Quote,
+        40 => Code::KeyK,
+        41 => Code::Semicolon,
+        42 => Code::Backslash,
+        43 => Code::Comma,
+        44 => Code::Slash,
+        45 => Code::KeyN,
+        46 => Code::KeyM,
+        47 => Code::Period,
+        48 => Code::Tab,
+        49 => Code::Space,
+        50 => Code::Backquote,
+        51 => Code::Backspace,
+        53 => Code::Escape,
+        64 => Code::F17,
+        65 => Code::NumpadDecimal,
+        67 => Code::NumpadMultiply,
+        69 => Code::NumpadAdd,
+        75 => Code::NumpadDivide,
+        76 => Code::NumpadEnter,
+        78 => Code::NumpadSubtract,
+        79 => Code::F18,
+        80 => Code::F19,
+        81 => Code::NumpadEqual,
+        82 => Code::Numpad0,
+        83 => Code::Numpad1,
+        84 => Code::Numpad2,
+        85 => Code::Numpad3,
+        86 => Code::Numpad4,
+        87 => Code::Numpad5,
+        88 => Code::Numpad6,
+        89 => Code::Numpad7,
+        90 => Code::F20,
+        91 => Code::Numpad8,
+        92 => Code::Numpad9,
+        96 => Code::F5,
+        97 => Code::F6,
+        98 => Code::F7,
+        99 => Code::F3,
+        100 => Code::F8,
+        101 => Code::F9,
+        103 => Code::F11,
+        105 => Code::F13,
+        106 => Code::F16,
+        107 => Code::F14,
+        109 => Code::F10,
+        111 => Code::F12,
+        113 => Code::F15,
+        115 => Code::Home,
+        116 => Code::PageUp,
+        117 => Code::Delete,
+        118 => Code::F4,
+        119 => Code::End,
+        120 => Code::F2,
+        121 => Code::PageDown,
+        122 => Code::F1,
+        123 => Code::ArrowLeft,
+        124 => Code::ArrowRight,
+        125 => Code::ArrowDown,
+        126 => Code::ArrowUp,
+        _ => return None,
+    })
+}
+
 struct Binding {
     role: HotkeyRole,
-    hotkey: HotKey,
+    hotkey: Option<HotKey>,
+    label: Option<String>,
     registered: bool,
 }
 
@@ -78,16 +227,38 @@ impl Hotkeys {
     pub fn new(plan: &HotkeyPlan) -> Result<Self, String> {
         let manager =
             GlobalHotKeyManager::new().map_err(|e| format!("无法初始化全局快捷键：{e}"))?;
-        let bindings = plan
+        let mut hotkeys = Self {
+            manager,
+            bindings: Vec::new(),
+        };
+        hotkeys.reload(plan);
+        Ok(hotkeys)
+    }
+
+    /// 注销现有全部快捷键，再按新计划重新注册（设置窗口关闭、设置保存后调用）。
+    pub fn reload(&mut self, plan: &HotkeyPlan) {
+        self.suspend();
+        self.bindings = plan
             .bindings
             .iter()
-            .map(|&(role, hotkey)| Binding {
-                role,
-                hotkey,
-                registered: manager.register(hotkey).is_ok(),
+            .map(|b| Binding {
+                role: b.role,
+                hotkey: b.hotkey,
+                label: b.label.clone(),
+                registered: b.hotkey.is_some_and(|k| self.manager.register(k).is_ok()),
             })
             .collect();
-        Ok(Self { manager, bindings })
+    }
+
+    /// 暂停：注销全部快捷键（设置窗口打开期间，让录入器能收到当前的全局快捷键）。
+    /// 之后各角色都视为不可用，直到 [`Hotkeys::reload`]。
+    pub fn suspend(&mut self) {
+        for binding in &mut self.bindings {
+            if let (true, Some(hotkey)) = (binding.registered, binding.hotkey) {
+                let _ = self.manager.unregister(hotkey);
+            }
+            binding.registered = false;
+        }
     }
 
     /// 某角色的快捷键是否注册成功。
@@ -100,7 +271,12 @@ impl Hotkeys {
         let Some(binding) = self.bindings.iter().find(|b| b.role == role) else {
             return String::new();
         };
-        let mut suffix = format!("（{}）", describe(&binding.hotkey));
+        let shown = binding
+            .label
+            .clone()
+            .or_else(|| binding.hotkey.as_ref().map(describe))
+            .unwrap_or_default();
+        let mut suffix = format!("（{shown}）");
         if !binding.registered {
             suffix.push_str("（全局快捷键不可用）");
         }
@@ -110,16 +286,14 @@ impl Hotkeys {
     fn role_of(&self, id: u32) -> Option<HotkeyRole> {
         self.bindings
             .iter()
-            .find(|b| b.registered && b.hotkey.id() == id)
+            .find(|b| b.registered && b.hotkey.is_some_and(|k| k.id() == id))
             .map(|b| b.role)
     }
 }
 
 impl Drop for Hotkeys {
     fn drop(&mut self) {
-        for binding in self.bindings.iter().filter(|b| b.registered) {
-            let _ = self.manager.unregister(binding.hotkey);
-        }
+        self.suspend();
     }
 }
 

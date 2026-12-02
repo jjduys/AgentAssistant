@@ -21,6 +21,7 @@ const SECTIONS: &[fn(&App, &mut MenuBuilder)] = &[
     crate::sleep_menu::section,
     crate::clipboard_monitor::section,
     crate::add_files::section,
+    crate::settings_window::section,
     quit_section,
 ];
 
@@ -79,6 +80,14 @@ impl ContextMenu {
     fn find_submenu(&self, title: &str) -> Option<Submenu> {
         self.menu.items().into_iter().find_map(|kind| match kind {
             MenuItemKind::Submenu(s) if s.text() == title => Some(s),
+            _ => None,
+        })
+    }
+
+    /// 按顶层菜单项标题取动作（e2e 借此“点击”菜单项）。输入：菜单项标题（不含快捷键后缀的完整标题）。
+    pub fn action_by_title(&self, title: &str) -> Option<MenuAction> {
+        self.menu.items().iter().find_map(|kind| match kind {
+            MenuItemKind::MenuItem(i) if i.text() == title => self.action_for(i.id()),
             _ => None,
         })
     }

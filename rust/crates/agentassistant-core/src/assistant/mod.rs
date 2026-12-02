@@ -22,10 +22,8 @@ mod trigger;
 
 pub use crate::clipboard::{ClipboardEntry, ClipboardSnapshot};
 pub use documents::OpenTarget;
-pub use settings::{
-    SHORTCUT_CONFLICT_MESSAGE, SHORTCUT_INVALID_MESSAGE, SHORTCUT_TAKEN_MESSAGE,
-};
 pub use files::{AddReport, PasteContent, NOTHING_TO_ADD_MESSAGE};
+pub use settings::{SHORTCUT_CONFLICT_MESSAGE, SHORTCUT_INVALID_MESSAGE, SHORTCUT_TAKEN_MESSAGE};
 pub use trigger::{PointerSample, ShelfSignal};
 
 use crate::data_root::DataRoot;

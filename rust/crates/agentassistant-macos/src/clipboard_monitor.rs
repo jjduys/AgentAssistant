@@ -101,7 +101,7 @@ pub fn submit_snapshot(app: &mut App, snapshot: &ClipboardSnapshot) {
 }
 
 /// 展示文件已改写：编辑窗口（无未保存改动）立即重载，吊栏可见时刷新卡片。
-fn after_write(app: &mut App) {
+pub fn after_write(app: &mut App) {
     crate::editor::request_reload(app);
     crate::editor::refresh_shelf(app);
 }
@@ -122,6 +122,12 @@ pub fn tick(app: &mut App) {
         }
     }
 
+    // 记录关闭时停止轮询（设置里的开关）；重新开启后变化计数基线从头开始。
+    if !app.assistant.records_clipboard() {
+        app.clipboard.last_change_count = None;
+        app.clipboard.last_poll = None;
+        return;
+    }
     let Some(pasteboard) = app.clipboard.pasteboard.clone() else {
         return;
     };

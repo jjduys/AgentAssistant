@@ -46,6 +46,8 @@ pub fn e2e_ports(clock: Arc<dyn Clock>, screenshot_dir: std::path::PathBuf) -> P
         screenshots: Rc::new(screenshot_env::SystemScreenshotEnv::isolated(
             screenshot_dir,
         )),
+        // 假的快捷键注册检查：e2e 保存设置时不去真实注册系统快捷键（默认快捷键可能正被其他应用占用）。
+        hotkeys: Rc::new(agentassistant_core::testing::FakeHotkeyProbe::default()),
         ..system_ports()
     }
 }

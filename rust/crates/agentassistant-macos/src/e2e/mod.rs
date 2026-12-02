@@ -13,6 +13,7 @@ mod add_files;
 mod clipboard;
 mod open_edit;
 mod screenshot;
+mod settings;
 mod shelf_cards;
 mod skeleton;
 mod sleep;
@@ -70,6 +71,7 @@ const SCENARIOS: &[Scenario] = &[
     ("添加文件", add_files::run),
     ("剪贴板历史", clipboard::run),
     ("触发角与自动收起", trigger::run),
+    ("设置窗口", settings::run),
 ];
 
 /// 整体超时。

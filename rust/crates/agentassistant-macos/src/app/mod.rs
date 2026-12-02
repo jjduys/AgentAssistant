@@ -35,8 +35,8 @@ use crate::{
 pub struct AppConfig {
     /// 数据根（e2e 下为隔离临时目录）。
     pub root: DataRoot,
-    /// 要注册的全局快捷键。
-    pub hotkeys: HotkeyPlan,
+    /// 固定的全局快捷键计划（e2e 的测试按键）；`None` 表示按设置里的三个快捷键注册（普通模式）。
+    pub hotkeys: Option<HotkeyPlan>,
     /// 是否允许弹出模态对话框（e2e 下为 false，改为记录文案，见 `dialogs.rs`）。
     pub interactive: bool,
     /// 注入核心的系统接口（e2e 下把有系统副作用的换成内存实现）。
@@ -52,7 +52,7 @@ impl AppConfig {
     pub fn production(root: DataRoot) -> Self {
         Self {
             root,
-            hotkeys: HotkeyPlan::production(),
+            hotkeys: None,
             interactive: true,
             ports: ports::system_ports(),
             poll_clipboard: true,
@@ -66,7 +66,7 @@ impl AppConfig {
         let screenshot_dir = screenshot_source::e2e_watch_dir(&root);
         Self {
             root,
-            hotkeys: HotkeyPlan::e2e(),
+            hotkeys: Some(HotkeyPlan::e2e()),
             interactive: false,
             ports: ports::e2e_ports(clock, screenshot_dir),
             poll_clipboard: false,
@@ -88,6 +88,8 @@ pub struct App {
     pub menu: ContextMenu,
     /// 全局快捷键。
     pub hotkeys: Hotkeys,
+    /// 固定的快捷键计划（e2e）；`None` 时按设置注册。
+    fixed_hotkeys: Option<HotkeyPlan>,
     /// 菜单栏定时器（0.1 秒事件泵）。
     pub ticker: Option<runloop::Ticker>,
 
@@ -101,7 +103,6 @@ pub struct App {
     #[allow(dead_code)] // 任务单 06
     pub sleep_menu: sleep_menu::SleepMenu,
     pub clipboard: clipboard_monitor::ClipboardMonitor,
-    #[allow(dead_code)] // 任务单 08
     pub settings_window: settings_window::SettingsWindow,
     #[allow(dead_code)] // 任务单 09
     pub screenshots: screenshot_source::ScreenshotSource,
@@ -118,7 +119,11 @@ impl App {
         let system_screenshot_events = config.system_screenshot_events;
         let clock = config.ports.clock.clone();
         let assistant = Assistant::open(config.root, config.ports).map_err(|e| e.to_string())?;
-        let hotkeys = Hotkeys::new(&config.hotkeys)?;
+        let plan = match &config.hotkeys {
+            Some(fixed) => fixed.clone(),
+            None => HotkeyPlan::from_settings(assistant.settings()),
+        };
+        let hotkeys = Hotkeys::new(&plan)?;
         let mut app = Self {
             mtm,
             assistant,
@@ -126,6 +131,7 @@ impl App {
             tray: None,
             menu: ContextMenu::default(),
             hotkeys,
+            fixed_hotkeys: config.hotkeys,
             ticker: None,
             add_files: add_files::AddFiles::new(mtm),
             editors: Default::default(),
@@ -141,6 +147,16 @@ impl App {
         app.refresh_menu();
         app.ticker = Some(runloop::Ticker::start(mtm));
         Ok(app)
+    }
+
+    /// 按当前设置（e2e 为固定测试按键）重新注册全局快捷键，并重建菜单让快捷键后缀跟上。
+    pub fn reload_hotkeys(&mut self) {
+        let plan = match &self.fixed_hotkeys {
+            Some(fixed) => fixed.clone(),
+            None => HotkeyPlan::from_settings(self.assistant.settings()),
+        };
+        self.hotkeys.reload(&plan);
+        self.refresh_menu();
     }
 
     /// 按当前状态重建右键菜单并挂到菜单栏图标上（每次右键弹出前调用）。

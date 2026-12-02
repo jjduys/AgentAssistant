@@ -26,6 +26,7 @@ const TICK_HOOKS: &[fn(&mut App)] = &[
     crate::trigger::tick,
     crate::clipboard_monitor::tick,
     crate::screenshot_source::tick,
+    crate::settings_window::tick,
 ];
 
 define_class!(

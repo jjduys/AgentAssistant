@@ -147,8 +147,10 @@ fn conflict_detection() {
     t.latest_shortcut = t.shelf_shortcut.clone();
     assert!(t.shortcuts_conflict());
     // 比较按键码与修饰位，不看键名。
-    let mut u = AppSettings::default();
-    u.latest_shortcut = shortcut(49, 6144, "空格");
+    let u = AppSettings {
+        latest_shortcut: shortcut(49, 6144, "空格"),
+        ..AppSettings::default()
+    };
     assert!(u.shortcuts_conflict());
 }
 
@@ -159,7 +161,10 @@ fn invalid_clipboard_shortcut_resets_to_default() {
         r#""clipboardShortcut":{"keyCode":9,"modifiers":6144,"keyLabel":"V"}"#,
         r#""clipboardShortcut":{"keyCode":9,"modifiers":512,"keyLabel":"V"}"#,
     );
-    assert_eq!(f.loaded(&text).clipboard_shortcut, KeyboardShortcut::clipboard());
+    assert_eq!(
+        f.loaded(&text).clipboard_shortcut,
+        KeyboardShortcut::clipboard()
+    );
 }
 
 #[test]
@@ -181,7 +186,10 @@ fn clipboard_default_yields_to_an_existing_shortcut() {
 fn retention_days_clamp_and_recording_toggle_load() {
     let f = Fixture::new();
     let text = SWIFT_SAMPLE
-        .replace("\"clipboardRetentionDays\":3", "\"clipboardRetentionDays\":99")
+        .replace(
+            "\"clipboardRetentionDays\":3",
+            "\"clipboardRetentionDays\":99",
+        )
         .replace("\"recordsClipboard\":true", "\"recordsClipboard\":false");
     let s = f.loaded(&text);
     assert_eq!(s.clipboard_retention_days, 30);
@@ -280,7 +288,10 @@ fn apply_rejects_shortcuts_taken_by_the_system() {
     value.latest_shortcut = taken;
     value.trigger_corner = TriggerCorner::BottomLeft;
     let error = a.apply_settings(value.clone()).unwrap_err();
-    assert_eq!(error.to_string(), "快捷键被系统或其他应用占用，请更换组合键。");
+    assert_eq!(
+        error.to_string(),
+        "快捷键被系统或其他应用占用，请更换组合键。"
+    );
     assert_eq!(error.to_string(), SHORTCUT_TAKEN_MESSAGE);
     assert_eq!(*a.settings(), AppSettings::default());
     assert_eq!(a.trigger_corner(), TriggerCorner::TopLeft);
@@ -400,12 +411,17 @@ fn shortcut_display_and_validity() {
 fn capture_builds_shortcuts_from_key_presses() {
     // ⌃⌘J（键码 38）：键名取按键字符大写。
     let j = KeyboardShortcut::capture(38, MOD_CONTROL | MOD_COMMAND, Some("j")).unwrap();
-    assert_eq!((j.key_code, j.modifiers, j.display().as_str()), (38, 4352, "⌃⌘J"));
+    assert_eq!(
+        (j.key_code, j.modifiers, j.display().as_str()),
+        (38, 4352, "⌃⌘J")
+    );
     // 固定名称表优先于字符。
     let space = KeyboardShortcut::capture(49, MOD_CONTROL, Some(" ")).unwrap();
     assert_eq!(space.key_label, "Space");
     assert_eq!(
-        KeyboardShortcut::capture(122, MOD_OPTION, None).unwrap().key_label,
+        KeyboardShortcut::capture(122, MOD_OPTION, None)
+            .unwrap()
+            .key_label,
         "F1"
     );
     // 无效组合：仅 Shift、无修饰、没有键名可用。

@@ -223,7 +223,10 @@ impl AppSettings {
         let mut map = Map::new();
         map.insert("shelfShortcut".into(), self.shelf_shortcut.to_json());
         map.insert("latestShortcut".into(), self.latest_shortcut.to_json());
-        map.insert("triggerCorner".into(), json!(self.trigger_corner.raw_value()));
+        map.insert(
+            "triggerCorner".into(),
+            json!(self.trigger_corner.raw_value()),
+        );
         map.insert(
             "clipboardShortcut".into(),
             self.clipboard_shortcut.to_json(),
@@ -250,9 +253,7 @@ impl AppSettings {
         Some(Self {
             shelf_shortcut: KeyboardShortcut::from_json(object.get("shelfShortcut")?)?,
             latest_shortcut: KeyboardShortcut::from_json(object.get("latestShortcut")?)?,
-            trigger_corner: TriggerCorner::from_raw_value(
-                object.get("triggerCorner")?.as_str()?,
-            )?,
+            trigger_corner: TriggerCorner::from_raw_value(object.get("triggerCorner")?.as_str()?)?,
             clipboard_shortcut: match optional("clipboardShortcut") {
                 Some(v) => KeyboardShortcut::from_json(v)?,
                 None => defaults.clipboard_shortcut,
@@ -262,8 +263,7 @@ impl AppSettings {
                 None => defaults.records_clipboard,
             },
             // 范围外的值（含负数）只保证能表示，由加载规则夹到 1–30。
-            clipboard_retention_days: clipboard_retention_days.clamp(0, i64::from(u32::MAX))
-                as u32,
+            clipboard_retention_days: clipboard_retention_days.clamp(0, i64::from(u32::MAX)) as u32,
         })
     }
 
