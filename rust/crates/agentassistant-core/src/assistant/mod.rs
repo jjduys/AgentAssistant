@@ -20,6 +20,8 @@ mod shelf;
 mod sleep;
 mod trigger;
 
+pub use files::{AddReport, PasteContent, NOTHING_TO_ADD_MESSAGE};
+
 use crate::data_root::DataRoot;
 use crate::error::CoreResult;
 use crate::ports::Ports;
