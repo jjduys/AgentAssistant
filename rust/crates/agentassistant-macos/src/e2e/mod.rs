@@ -10,6 +10,7 @@
 //! 需要干净存储目录时调用 [`E2e::clear_files`]。
 
 mod skeleton;
+mod sleep;
 
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -42,7 +43,7 @@ pub(crate) use ensure;
 type Scenario = (&'static str, fn(&mut E2e) -> E2eResult);
 
 /// 场景注册表，按顺序执行；新场景追加在末尾。
-const SCENARIOS: &[Scenario] = &[("骨架与示踪弹", skeleton::run)];
+const SCENARIOS: &[Scenario] = &[("骨架与示踪弹", skeleton::run), ("永不睡眠", sleep::run)];
 
 /// 整体超时。
 const WATCHDOG: Duration = Duration::from_secs(90);

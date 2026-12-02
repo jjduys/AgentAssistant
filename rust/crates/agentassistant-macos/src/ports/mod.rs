@@ -7,6 +7,8 @@ mod image;
 mod screenshot_env;
 mod trash;
 
+pub use command::e2e_power;
+
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -29,7 +31,7 @@ pub fn system_ports() -> Ports {
 /// （命令执行绝不触达真实 pmset / osascript）。
 pub fn e2e_ports() -> Ports {
     Ports {
-        commands: Arc::new(agentassistant_core::testing::ScriptedCommands::default()),
+        commands: Arc::new(command::e2e_power()),
         ..system_ports()
     }
 }

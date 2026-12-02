@@ -17,7 +17,7 @@ use std::sync::Arc;
 use crate::ports::Ports;
 
 pub use clock::FakeClock;
-pub use command::ScriptedCommands;
+pub use command::{MemoryPmset, ScriptedCommands};
 pub use hotkey_probe::FakeHotkeyProbe;
 pub use image::FakeImages;
 pub use screenshot_env::MemoryScreenshotEnv;

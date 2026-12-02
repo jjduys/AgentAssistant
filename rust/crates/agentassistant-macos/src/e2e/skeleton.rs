@@ -1,5 +1,5 @@
 //! e2e 场景·骨架与示踪弹（任务单 01）：隔离数据根下，吊栏能展开、列出托管文件名，
-//! 且展开时不激活本应用；右键菜单只有“退出 AgentAssistant”；测试快捷键已注册。
+//! 且展开时不激活本应用；右键菜单以“退出 AgentAssistant”结尾；测试快捷键已注册。
 
 use super::{ensure, E2e, E2eResult};
 use crate::app::actions;
@@ -48,8 +48,8 @@ pub fn run(e: &mut E2e) -> E2eResult {
 
     let menu = e.app(|app| app.menu.titles());
     ensure!(
-        menu == ["退出 AgentAssistant"],
-        "右键菜单应只含退出项，实际 {menu:?}"
+        menu.last().map(String::as_str) == Some("退出 AgentAssistant"),
+        "右键菜单应以退出项结尾，实际 {menu:?}"
     );
     ensure!(
         e.app(|app| app.hotkeys.is_registered(HotkeyRole::Shelf)),
