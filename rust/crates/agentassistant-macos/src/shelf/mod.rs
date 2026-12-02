@@ -210,6 +210,11 @@ impl Shelf {
     }
 
     /// 吊栏是否可见。
+    /// 吊栏画布视图（e2e 直接向它发拖放回调用）。
+    pub fn canvas(&self) -> &NSView {
+        &self.canvas
+    }
+
     pub fn is_visible(&self) -> bool {
         self.panel.isVisible()
     }

@@ -6,7 +6,9 @@
 //! 只有第一次进入触发角走真实定时器，验证钩子已挂到事件泵。
 
 use agentassistant_core::shelf_policy::{Point, Rect, TriggerCorner};
-use objc2_app_kit::NSScreen;
+use objc2::runtime::ProtocolObject;
+use objc2::{msg_send, Message};
+use objc2_app_kit::{NSDraggingInfo, NSScreen};
 
 use super::{ensure, E2e, E2eResult};
 use crate::app::actions;
@@ -186,5 +188,75 @@ fn reopen_by_corner(e: &E2e, away: Point, corner: Point) -> E2eResult {
     park(e, away, false);
     park(e, corner, false);
     ensure!(visible(e), "进入触发角后吊栏应展开");
+    Ok(())
+}
+
+/// 向吊栏画布发拖放目的地回调（与 AppKit 发的同名消息一致；sender 为空）。
+fn canvas_drag_callback(e: &E2e, which: DragCallback) {
+    // 回调内部会 with_app，所以必须在借用 App 之外发送。
+    let canvas = e.app(|app| app.shelf.canvas().retain());
+    let none: Option<&ProtocolObject<dyn NSDraggingInfo>> = None;
+    // SAFETY: 画布实现了这些拖放回调，参数类型与 NSDraggingDestination 声明一致。
+    unsafe {
+        match which {
+            DragCallback::Exited => {
+                let _: () = msg_send![&*canvas, draggingExited: none];
+            }
+            DragCallback::Concluded => {
+                let _: () = msg_send![&*canvas, concludeDragOperation: none];
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DragCallback {
+    Exited,
+    Concluded,
+}
+
+/// 拖入时指针离开吊栏不清“拖拽中”（原版 `Shelf.swift:204` 的 draggingExited 不回调 onDragChanged）：
+/// 鼠标键仍按着、指针在吊栏外超过 3 秒，吊栏不得收起；放下（concludeDragOperation）之后才恢复自动收起。
+pub fn run_drag_exit(e: &mut E2e) -> E2eResult {
+    let (center, top_left) = e.app(|app| {
+        let f = NSScreen::mainScreen(app.mtm).map(|s| s.frame()).unwrap();
+        (
+            Point {
+                x: f.origin.x + f.size.width / 2.0,
+                y: f.origin.y + f.size.height / 2.0,
+            },
+            Point {
+                x: f.origin.x + 5.0,
+                y: f.origin.y + f.size.height - 5.0,
+            },
+        )
+    });
+    e.freeze_clock();
+    e.app(|app| app.assistant.set_trigger_corner(TriggerCorner::TopLeft));
+    e.app(|app| app.shelf.hide());
+    park(e, center, false);
+    reopen_by_corner(e, center, top_left)?;
+    park(e, center, true);
+
+    // 拖入吊栏（draggingEntered 的效果），随后指针离开：吊栏不收起。
+    e.app(|app| app.assistant.set_dragging(true));
+    canvas_drag_callback(e, DragCallback::Exited);
+    park(e, center, true);
+    wait_and_sample(e, center, true, DISMISS_SECONDS + 0.5);
+    ensure!(
+        visible(e),
+        "拖入后指针离开吊栏（draggingExited）不应清除拖拽状态，吊栏不应在拖拽中途收起"
+    );
+
+    // 在吊栏外放下：拖拽结束，重新计时 3 秒后收起。
+    canvas_drag_callback(e, DragCallback::Concluded);
+    park(e, center, true);
+    wait_and_sample(e, center, true, DISMISS_SECONDS - 0.1);
+    ensure!(visible(e), "拖拽结束后应重新计时，不应立即收起");
+    wait_and_sample(e, center, true, 0.2);
+    ensure!(!visible(e), "拖拽结束 3 秒后吊栏应收起");
+
+    park(e, center, false);
+    e.resume_clock();
     Ok(())
 }

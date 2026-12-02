@@ -30,8 +30,16 @@ define_class!(
             NSDragOperation::Copy
         }
 
+        /// 指针拖出吊栏时不清“拖拽中”：鼠标键还按着，拖拽并未结束，吊栏不应中途收起
+        /// （原版 `Shelf.swift:204`：draggingExited 不回调 onDragChanged）。
+        /// 拖拽真正结束由 `performDragOperation` / `concludeDragOperation` / `draggingEnded:` 清除；
+        /// 在别处结束的拖拽，核心在采样到鼠标键已松开时也会清除。
         #[unsafe(method(draggingExited:))]
-        fn dragging_exited(&self, _sender: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+        fn dragging_exited(&self, _sender: Option<&ProtocolObject<dyn NSDraggingInfo>>) {}
+
+        /// 拖拽会话结束（放下或取消）。
+        #[unsafe(method(draggingEnded:))]
+        fn dragging_ended(&self, _sender: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
             with_app(|app| app.assistant.set_dragging(false));
         }
 
