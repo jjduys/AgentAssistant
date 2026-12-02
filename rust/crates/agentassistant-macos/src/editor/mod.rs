@@ -1,0 +1,406 @@
+//! 编辑与预览窗口：同文件单窗口、防抖保存、关闭前保存、热重载；以及卡片的“打开 / 移出”流程
+//!（任务单 04）。
+//!
+//! 结构：
+//! - [`Editors`]：App 字段，持有全部打开的窗口（键为托管文件名）；
+//! - 卡片事件（点击 / ×  / 拖出被接收）经 [`push_card_action`] 入队，由事件泵钩子 [`tick`] 执行；
+//! - 窗口事件（将关闭 / 成为前台 / 已关闭 / 文本改变）由 `window.rs` 的窗口代理经 `with_app` 回到这里；
+//! - 事件泵每 0.1 秒：处理卡片动作、到期的防抖保存（停顿 0.35 秒）、无改动窗口的磁盘热重载。
+//!
+//! 业务规则（解码、原子保存、访问记录、回收站）全部在核心门面，这里只管窗口。
+
+mod window;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use agentassistant_core::assistant::OpenTarget;
+use agentassistant_core::Assistant;
+use objc2::rc::Retained;
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSColor, NSImageView, NSTextField, NSTextView, NSWindow};
+use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle, NSString};
+
+use crate::app::{actions, with_app, App};
+use crate::dialogs;
+use window::{Built, EditorDelegate};
+
+/// 编辑停顿多久后自动保存。
+pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(350);
+/// 无改动窗口检查磁盘变化的间隔。
+const RELOAD_INTERVAL: Duration = Duration::from_millis(500);
+/// 关闭被保存失败拦下时的提示。
+const CLOSE_BLOCKED: &str = "文件尚未保存，窗口将保留。请检查存储目录和可用空间，然后重试。";
+/// 移出前保存失败的提示。
+const REMOVE_BLOCKED: &str = "当前修改保存失败，请先处理编辑窗口。";
+
+// ───────────────────────────── 卡片动作队列 ─────────────────────────────
+
+/// 卡片鼠标事件产生的待处理动作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CardAction {
+    /// 点击卡片：打开文件。
+    Open(String),
+    /// 点击 ×：移出到废纸篓。
+    Remove(String),
+    /// 卡片被拖出且被其他应用接收：记录访问。
+    DragAccepted(String),
+}
+
+thread_local! {
+    static PENDING: RefCell<Vec<CardAction>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 卡片视图把动作放进队列（事件泵稍后执行）。
+pub fn push_card_action(action: CardAction) {
+    PENDING.with(|q| q.borrow_mut().push(action));
+}
+
+fn take_card_actions() -> Vec<CardAction> {
+    PENDING.with(|q| std::mem::take(&mut *q.borrow_mut()))
+}
+
+// ───────────────────────────── 窗口状态 ─────────────────────────────
+
+/// 一个已打开的编辑 / 预览窗口。
+pub struct EditorWindow {
+    window: Retained<NSWindow>,
+    /// 窗口代理（AppKit 只弱引用代理，由这里持有）。
+    _delegate: Retained<EditorDelegate>,
+    text: Option<Retained<NSTextView>>,
+    image: Option<Retained<NSImageView>>,
+    status: Retained<NSTextField>,
+    /// 有未保存的改动。
+    dirty: bool,
+    /// 防抖保存的到期时刻。
+    save_at: Option<Instant>,
+}
+
+impl EditorWindow {
+    fn from_built(b: Built) -> Self {
+        Self {
+            window: b.window,
+            _delegate: b.delegate,
+            text: b.text,
+            image: b.image,
+            status: b.status,
+            dirty: false,
+            save_at: None,
+        }
+    }
+
+    /// 文本窗口里当前的全文。
+    fn current_text(&self) -> Option<String> {
+        self.text.as_ref().map(|t| t.string().to_string())
+    }
+
+    fn set_status(&self, text: &str, failed: bool) {
+        self.status.setStringValue(&NSString::from_str(text));
+        let color = if failed {
+            NSColor::systemRedColor()
+        } else {
+            NSColor::secondaryLabelColor()
+        };
+        self.status.setTextColor(Some(&color));
+    }
+
+    fn set_saved_status(&self) {
+        let time = NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
+            &NSDate::now(),
+            NSDateFormatterStyle::NoStyle,
+            NSDateFormatterStyle::MediumStyle,
+        );
+        self.set_status(&format!("已自动保存 · {time} · UTF-8"), false);
+    }
+
+    /// 立即保存（有未保存改动时）。输出：是否成功（没有改动也算成功）。
+    /// 失败时在窗口状态行显示“保存失败：…”，改动保持未保存。
+    fn flush(&mut self, assistant: &mut Assistant, name: &str) -> bool {
+        self.save_at = None;
+        if !self.dirty {
+            return true;
+        }
+        let Some(text) = self.current_text() else {
+            return true;
+        };
+        match assistant.save_text(name, &text) {
+            Ok(()) => {
+                self.dirty = false;
+                self.window.setDocumentEdited(false);
+                self.set_saved_status();
+                true
+            }
+            Err(error) => {
+                self.set_status(&format!("保存失败：{error}"), true);
+                false
+            }
+        }
+    }
+}
+
+/// 全部打开的编辑 / 预览窗口。
+#[derive(Default)]
+pub struct Editors {
+    windows: HashMap<String, EditorWindow>,
+    /// 已关闭、等下个周期再释放的窗口（不在窗口自己的回调里销毁它）。
+    closing: Vec<EditorWindow>,
+    last_reload: Option<Instant>,
+}
+
+impl Editors {
+    /// 该文件是否已有窗口。
+    pub fn has_window(&self, name: &str) -> bool {
+        self.windows.contains_key(name)
+    }
+
+    /// 已打开的窗口数。
+    pub fn window_count(&self) -> usize {
+        self.windows.len()
+    }
+
+    /// 该文件的窗口句柄（e2e 在 `App` 闭包外对它操作，例如最小化、置前、performClose）。
+    pub fn window(&self, name: &str) -> Option<Retained<NSWindow>> {
+        self.windows.get(name).map(|w| w.window.clone())
+    }
+
+    /// 文本窗口里当前的全文；图片窗口或无窗口为 `None`。
+    pub fn text_of(&self, name: &str) -> Option<String> {
+        self.windows.get(name)?.current_text()
+    }
+
+    /// 图片窗口是否含载入了图片的图片视图；文本窗口或无窗口为 `None`。
+    pub fn image_loaded(&self, name: &str) -> Option<bool> {
+        let view = self.windows.get(name)?.image.as_ref()?;
+        Some(view.image().is_some())
+    }
+
+    /// 窗口底部状态行文字。
+    pub fn status_of(&self, name: &str) -> Option<String> {
+        Some(self.windows.get(name)?.status.stringValue().to_string())
+    }
+
+    /// 是否有未保存改动。
+    pub fn is_dirty(&self, name: &str) -> Option<bool> {
+        Some(self.windows.get(name)?.dirty)
+    }
+
+    /// 文本窗口里的 NSTextView（e2e 在 `App` 闭包外改文字，走与键盘输入相同的 `textDidChange` 路径；
+    /// 不能在闭包内改，否则窗口代理回调会遇到 App 重入而丢失）。
+    pub fn text_view(&self, name: &str) -> Option<Retained<NSTextView>> {
+        self.windows.get(name)?.text.clone()
+    }
+
+    /// 保存全部窗口的未保存改动（退出前调用，任务单 10）。任一失败返回 `false`。
+    #[allow(dead_code)] // 任务单 10 的退出保护使用
+    pub fn flush_all(&mut self, assistant: &mut Assistant) -> bool {
+        let mut all_ok = true;
+        for (name, w) in self.windows.iter_mut() {
+            all_ok &= w.flush(assistant, name);
+        }
+        all_ok
+    }
+}
+
+// ───────────────────────────── 打开 / 移出流程 ─────────────────────────────
+
+/// 激活本应用（附属应用也要激活才能让窗口成为前台）。
+#[allow(deprecated)] // `activate()` 需要 macOS 14，最低支持 13
+fn activate_app(mtm: MainThreadMarker) {
+    NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+}
+
+/// 把窗口恢复（取消最小化）并置前。
+fn bring_to_front(window: &NSWindow) {
+    window.deminiaturize(None);
+    window.makeKeyAndOrderFront(None);
+}
+
+/// 点击卡片打开文件：已有窗口则恢复并置前，否则按类型建文本编辑窗口或图片预览窗口。
+/// 失败时提示并重新展开吊栏。输入：托管文件名。
+pub fn open_file(app: &mut App, name: &str) {
+    if app.editors.has_window(name) {
+        reuse_window(app, name);
+        return;
+    }
+    match app.assistant.open_file(name) {
+        Ok(target) => present(app, target),
+        Err(error) => {
+            dialogs::show_error(app.mtm, &error.to_string());
+            actions::show_shelf(app);
+        }
+    }
+}
+
+/// 打开最近文件（⌃⌥Return）：没有文件时展开吊栏。
+pub fn open_latest(app: &mut App) {
+    match app.assistant.open_latest_file() {
+        Ok(Some(target)) => present(app, target),
+        Ok(None) => actions::show_shelf(app),
+        Err(error) => {
+            dialogs::show_error(app.mtm, &error.to_string());
+            actions::show_shelf(app);
+        }
+    }
+}
+
+/// 已有窗口：记录访问、恢复并置前。
+fn reuse_window(app: &mut App, name: &str) {
+    if let Err(error) = app.assistant.touch_file(name) {
+        eprintln!("访问记录保存失败：{error}");
+    }
+    app.shelf.hide();
+    activate_app(app.mtm);
+    if let Some(window) = app.editors.window(name) {
+        bring_to_front(&window);
+    }
+}
+
+/// 核心已打开文件（并记录访问）：复用窗口或新建窗口，收起吊栏并激活本应用。
+fn present(app: &mut App, target: OpenTarget) {
+    let name = target.name().to_string();
+    app.shelf.hide();
+    activate_app(app.mtm);
+    if let Some(window) = app.editors.window(&name) {
+        bring_to_front(&window);
+        return;
+    }
+    let built = match &target {
+        OpenTarget::Text { name, path, text } => {
+            window::build_text(app.mtm, name, path, text, "已载入 · UTF-8")
+        }
+        OpenTarget::Image { name, path } => window::build_image(app.mtm, name, path),
+    };
+    let entry = EditorWindow::from_built(built);
+    bring_to_front(&entry.window);
+    app.editors.windows.insert(name, entry);
+}
+
+/// 点击 ×：把文件移到废纸篓。正在编辑的文件先保存，保存失败则提示并不移出；
+/// 回收站失败时提示，文件与窗口保持原状；成功后关闭窗口并刷新吊栏。
+pub fn remove_file(app: &mut App, name: &str) {
+    if let Some(entry) = app.editors.windows.get_mut(name) {
+        entry.window.makeFirstResponder(None);
+        if !entry.flush(&mut app.assistant, name) {
+            dialogs::show_error(app.mtm, REMOVE_BLOCKED);
+            return;
+        }
+    }
+    if let Err(error) = app.assistant.remove_file(name) {
+        dialogs::show_error(app.mtm, &error.to_string());
+        return;
+    }
+    if let Some(entry) = app.editors.windows.remove(name) {
+        // 先移出表再关闭：关闭回调里 `on_will_close` 找不到它即可。
+        entry.window.close();
+        app.editors.closing.push(entry);
+    }
+    refresh_shelf(app);
+}
+
+/// 吊栏可见时按最新内容刷新（内容不变不重建）。
+fn refresh_shelf(app: &mut App) {
+    if !app.shelf.is_visible() {
+        return;
+    }
+    if let Ok(view) = app.assistant.shelf_view() {
+        app.shelf.update(&view);
+    }
+}
+
+// ───────────────────────────── 窗口事件（窗口代理调用）─────────────────────────────
+
+/// 窗口将要关闭：先强制保存；失败则提示并拦下关闭。
+pub(crate) fn on_should_close(name: &str) -> bool {
+    with_app(|app| {
+        let Some(entry) = app.editors.windows.get_mut(name) else {
+            return true;
+        };
+        if entry.flush(&mut app.assistant, name) {
+            true
+        } else {
+            dialogs::show_error(app.mtm, CLOSE_BLOCKED);
+            false
+        }
+    })
+    .unwrap_or(true)
+}
+
+/// 窗口成为前台：记录访问。
+pub(crate) fn on_became_key(name: &str) {
+    with_app(|app| {
+        if app.editors.has_window(name) {
+            if let Err(error) = app.assistant.touch_file(name) {
+                eprintln!("访问记录保存失败：{error}");
+            }
+        }
+    });
+}
+
+/// 窗口已关闭：从表里移除（窗口对象留到下个周期再释放）。
+pub(crate) fn on_will_close(name: &str) {
+    with_app(|app| {
+        if let Some(entry) = app.editors.windows.remove(name) {
+            app.editors.closing.push(entry);
+        }
+    });
+}
+
+/// 文本被改动：标记未保存，0.35 秒后保存。
+pub(crate) fn on_text_changed(name: &str) {
+    with_app(|app| {
+        if let Some(entry) = app.editors.windows.get_mut(name) {
+            entry.dirty = true;
+            entry.window.setDocumentEdited(true);
+            entry.set_status("正在保存…", false);
+            entry.save_at = Some(Instant::now() + SAVE_DEBOUNCE);
+        }
+    });
+}
+
+// ───────────────────────────── 事件泵 ─────────────────────────────
+
+/// 事件泵钩子：执行卡片动作、到期的防抖保存、无改动窗口的热重载，并释放已关闭的窗口。
+pub fn tick(app: &mut App) {
+    app.editors.closing.clear();
+
+    for action in take_card_actions() {
+        match action {
+            CardAction::Open(name) => open_file(app, &name),
+            CardAction::Remove(name) => remove_file(app, &name),
+            CardAction::DragAccepted(name) => {
+                if let Err(error) = app.assistant.touch_file(&name) {
+                    eprintln!("访问记录保存失败：{error}");
+                }
+                refresh_shelf(app);
+            }
+        }
+    }
+
+    let now = Instant::now();
+    for (name, entry) in app.editors.windows.iter_mut() {
+        if entry.save_at.is_some_and(|due| due <= now) {
+            entry.flush(&mut app.assistant, name);
+        }
+    }
+
+    // 热重载：没有未保存改动时，磁盘内容变了（如剪贴板历史更新）就载入新内容。
+    if app
+        .editors
+        .last_reload
+        .is_none_or(|t| now.duration_since(t) >= RELOAD_INTERVAL)
+    {
+        app.editors.last_reload = Some(now);
+        for (name, entry) in &app.editors.windows {
+            if entry.dirty {
+                continue;
+            }
+            let (Some(view), Ok(disk)) = (&entry.text, app.assistant.reload_text(name)) else {
+                continue;
+            };
+            if view.string().to_string() != disk {
+                view.setString(&NSString::from_str(&disk));
+            }
+        }
+    }
+}

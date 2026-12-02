@@ -1,23 +1,254 @@
 //! 卡片视图：圆角底板 + 文本摘录或图片缩略图 + 文件名与访问时间；剪贴板历史卡片橙色边框并带角标。
-//! 数据全部来自核心的 [`ShelfCard`] 视图模型（任务单 02）；任务单 04 改为可点击、可拖出、带 × 的自定义 NSView。
+//! 数据全部来自核心的 [`ShelfCard`] 视图模型（任务单 02）。
+//!
+//! 任务单 04：卡片根视图是自定义 NSView 子类 [`CardView`]——点击打开、移动超过 5 点开始拖出
+//! （文件 URL、复制语义，被接收后记录访问）、悬停显示 × 并点击移出到废纸篓。
+//! 鼠标事件只把动作放进 `crate::editor` 的待处理队列，由事件泵在安全的时刻执行
+//! （避免在视图自己的事件方法里销毁视图）。
 
+use std::cell::Cell;
+use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
 use agentassistant_core::shelf_policy::{ShelfCard, ShelfStripLayout};
 use objc2::rc::Retained;
-use objc2::MainThreadMarker;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{
+    define_class, msg_send, sel, AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
+};
 use objc2_app_kit::{
-    NSAccessibility, NSBox, NSBoxType, NSColor, NSFont, NSFontWeightMedium, NSFontWeightRegular,
-    NSImage, NSImageScaling, NSImageView, NSLineBreakMode, NSTextAlignment, NSTextField,
-    NSTitlePosition, NSView,
+    NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSDragOperation, NSDraggingContext,
+    NSDraggingItem, NSDraggingSession, NSDraggingSource, NSEvent, NSFont, NSFontWeightMedium,
+    NSFontWeightRegular, NSImage, NSImageScaling, NSImageView, NSLineBreakMode,
+    NSPasteboardWriting, NSTextAlignment, NSTextField, NSTitlePosition, NSTrackingArea,
+    NSTrackingAreaOptions, NSView, NSWorkspace,
 };
 use objc2_foundation::{
-    NSDate, NSDateFormatter, NSDateFormatterStyle, NSPoint, NSRect, NSSize, NSString,
+    NSArray, NSDate, NSDateFormatter, NSDateFormatterStyle, NSObjectProtocol, NSPoint, NSRect,
+    NSSize, NSString, NSURL,
 };
+
+use crate::editor::{push_card_action, CardAction};
+
+/// 开始拖出所需的鼠标移动距离（点）。
+const DRAG_THRESHOLD: f64 = 5.0;
+
+/// 卡片作为拖拽源允许的操作：只复制（原文件留在吊栏里）。
+pub fn drag_mask() -> NSDragOperation {
+    NSDragOperation::Copy
+}
+
+/// [`CardView`] 的实例变量。
+pub struct CardIvars {
+    /// 托管文件名。
+    name: String,
+    /// 文件完整路径（拖出时作为文件 URL）。
+    path: PathBuf,
+    is_image: bool,
+    /// 悬停时显示的 × 按钮。
+    close: Retained<NSButton>,
+    /// 按下时的位置（卡片坐标）。
+    start: Cell<NSPoint>,
+    /// 本次按下是否已开始拖出（拖出后松开不算点击）。
+    dragged: Cell<bool>,
+}
+
+define_class!(
+    /// 卡片根视图：点击、拖出、悬停 ×。
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "AgentAssistantRSCardView"]
+    #[ivars = CardIvars]
+    pub struct CardView;
+
+    impl CardView {
+        /// 吊栏是非激活面板：第一下点击就要生效。
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            self.ivars().start.set(point);
+            self.ivars().dragged.set(false);
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            let ivars = self.ivars();
+            if ivars.dragged.get() {
+                return;
+            }
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            let start = ivars.start.get();
+            if (point.x - start.x).hypot(point.y - start.y) <= DRAG_THRESHOLD {
+                return;
+            }
+            ivars.dragged.set(true);
+            let item = self.dragging_item(point);
+            let items = NSArray::from_retained_slice(&[item]);
+            let source: &ProtocolObject<dyn NSDraggingSource> = ProtocolObject::from_ref(self);
+            // 拖拽中吊栏不自动收起（任务单 05 约定）。
+            crate::app::with_app(|app| app.assistant.set_dragging(true));
+            let _ = self.beginDraggingSessionWithItems_event_source(&items, event, source);
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, _event: &NSEvent) {
+            if !self.ivars().dragged.get() {
+                self.activate();
+            }
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.set_hovered(true);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.set_hovered(false);
+        }
+
+        #[unsafe(method(updateTrackingAreas))]
+        fn update_tracking_areas(&self) {
+            let _: () = unsafe { msg_send![super(self), updateTrackingAreas] };
+            for area in self.trackingAreas().iter() {
+                self.removeTrackingArea(&area);
+            }
+            // SAFETY: owner 是本视图，实现了 mouseEntered: / mouseExited:；无 userInfo。
+            let area = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(
+                    NSTrackingArea::alloc(),
+                    self.bounds(),
+                    NSTrackingAreaOptions::MouseEnteredAndExited
+                        | NSTrackingAreaOptions::ActiveAlways,
+                    Some(self),
+                    None,
+                )
+            };
+            self.addTrackingArea(&area);
+        }
+
+        /// × 按钮的动作：移出到废纸篓。
+        #[unsafe(method(closeClicked:))]
+        fn close_clicked(&self, _sender: Option<&AnyObject>) {
+            self.request_remove();
+        }
+    }
+
+    unsafe impl NSObjectProtocol for CardView {}
+
+    unsafe impl NSDraggingSource for CardView {
+        #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
+        fn source_mask(&self, _session: &NSDraggingSession, _context: NSDraggingContext) -> NSDragOperation {
+            drag_mask()
+        }
+
+        #[unsafe(method(draggingSession:endedAtPoint:operation:))]
+        fn drag_ended(&self, _session: &NSDraggingSession, _point: NSPoint, operation: NSDragOperation) {
+            crate::app::with_app(|app| app.assistant.set_dragging(false));
+            // 被其他应用接收（操作非空）才算一次访问。
+            if operation != NSDragOperation::None {
+                push_card_action(CardAction::DragAccepted(self.ivars().name.clone()));
+            }
+        }
+    }
+);
+
+impl CardView {
+    /// 构造。输入：卡片视图模型、frame。输出：未加入父视图的卡片根视图。
+    fn create(mtm: MainThreadMarker, card: &ShelfCard, frame: NSRect) -> Retained<Self> {
+        let close = NSButton::new(mtm);
+        close.setFrame(NSRect::new(
+            NSPoint::new(95.0, 47.0),
+            NSSize::new(17.0, 17.0),
+        ));
+        close.setBordered(false);
+        close.setImage(
+            NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &NSString::from_str("xmark.circle.fill"),
+                Some(&NSString::from_str("移至废纸篓")),
+            )
+            .as_deref(),
+        );
+        close.setContentTintColor(Some(&NSColor::colorWithCalibratedWhite_alpha(0.35, 1.0)));
+        close.setToolTip(Some(&NSString::from_str("将挂载副本移至废纸篓")));
+        close.setHidden(true);
+        let this = mtm.alloc::<Self>().set_ivars(CardIvars {
+            name: card.name.clone(),
+            path: card.path.clone(),
+            is_image: card.is_image,
+            close: close.clone(),
+            start: Cell::new(NSPoint::ZERO),
+            dragged: Cell::new(false),
+        });
+        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
+        // SAFETY: closeClicked: 在上面的 define_class 里实现，签名为 `-(void)closeClicked:(id)`。
+        unsafe {
+            close.setTarget(Some(&this));
+            close.setAction(Some(sel!(closeClicked:)));
+        }
+        this
+    }
+
+    /// 打开这张卡片的文件（点击）。
+    fn activate(&self) {
+        push_card_action(CardAction::Open(self.ivars().name.clone()));
+    }
+
+    /// 把这张卡片的文件移出（×）。
+    fn request_remove(&self) {
+        push_card_action(CardAction::Remove(self.ivars().name.clone()));
+    }
+
+    /// 悬停状态：只在悬停时显示 ×。
+    fn set_hovered(&self, hovered: bool) {
+        self.ivars().close.setHidden(!hovered);
+    }
+
+    /// 拖出项：文件 URL（NSURL 作为 pasteboard writer），拖拽图为缩略图或文件图标。
+    /// 输入：指针在卡片内的位置。
+    fn dragging_item(&self, point: NSPoint) -> Retained<NSDraggingItem> {
+        let ivars = self.ivars();
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&ivars.path.to_string_lossy()));
+        let writer: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*url);
+        let item = NSDraggingItem::initWithPasteboardWriter(NSDraggingItem::alloc(), writer);
+        let path = NSString::from_str(&ivars.path.to_string_lossy());
+        let image = if ivars.is_image {
+            NSImage::initWithContentsOfFile(NSImage::alloc(), &path)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| NSWorkspace::sharedWorkspace().iconForFile(&path));
+        let frame = NSRect::new(
+            NSPoint::new(point.x - 35.0, point.y - 25.0),
+            NSSize::new(70.0, 50.0),
+        );
+        // SAFETY: contents 为 NSImage，是 AppKit 接受的拖拽图内容。
+        unsafe { item.setDraggingFrame_contents(frame, Some(&*image)) };
+        item
+    }
+}
+
+/// 拖拽源配置快照（e2e 断言用）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragSourceConfig {
+    /// 视图是否响应拖拽源的“操作掩码”方法。
+    pub is_dragging_source: bool,
+    /// 操作掩码是否为复制。
+    pub mask_is_copy: bool,
+    /// 拖出项的 pasteboard writer 是否是文件 URL。
+    pub item_is_file_url: bool,
+    /// 拖出项文件 URL 的路径。
+    pub item_path: String,
+}
 
 /// 一张卡片的视图集合。
 pub struct Card {
-    root: Retained<NSView>,
+    root: Retained<CardView>,
     body: Retained<NSBox>,
     name: Retained<NSTextField>,
     time: Retained<NSTextField>,
@@ -34,8 +265,9 @@ impl Card {
     pub fn new(mtm: MainThreadMarker, card: &ShelfCard, index: usize) -> Self {
         let width = ShelfStripLayout::CARD_WIDTH;
         let height = ShelfStripLayout::CARD_HEIGHT;
-        let root = NSView::initWithFrame(
-            mtm.alloc::<NSView>(),
+        let root = CardView::create(
+            mtm,
+            card,
             NSRect::new(
                 NSPoint::new(ShelfStripLayout::card_x(index), 0.0),
                 NSSize::new(width, height),
@@ -135,6 +367,9 @@ impl Card {
         ));
         root.addSubview(&time);
 
+        // × 按钮放在最上层，悬停时才显示。
+        root.addSubview(&root.ivars().close);
+
         Self {
             root,
             body,
@@ -184,6 +419,47 @@ impl Card {
     /// 剪贴板角标是否存在。
     pub fn has_badge(&self) -> bool {
         self.badge.is_some()
+    }
+
+    // —— 交互（e2e 经这些方法走与鼠标事件相同的处理）——
+
+    /// × 按钮当前是否隐藏。
+    pub fn close_button_hidden(&self) -> bool {
+        self.root.ivars().close.isHidden()
+    }
+
+    /// 模拟鼠标进入 / 离开卡片。
+    pub fn set_hovered(&self, hovered: bool) {
+        self.root.set_hovered(hovered);
+    }
+
+    /// 模拟一次点击（按下后未拖动就松开）。
+    pub fn click(&self) {
+        self.root.activate();
+    }
+
+    /// 模拟点击 ×：走按钮真实的 target/action。
+    pub fn click_close(&self) {
+        // SAFETY: 按钮的 target/action 是本卡片的 closeClicked:。
+        unsafe { self.root.ivars().close.performClick(None) };
+    }
+
+    /// 拖拽源配置：真实视图的方法响应、操作掩码与拖出项内容。
+    pub fn drag_source_config(&self) -> DragSourceConfig {
+        let item = self.root.dragging_item(NSPoint::new(50.0, 40.0));
+        let object = item.item();
+        let url = object.downcast_ref::<NSURL>();
+        DragSourceConfig {
+            is_dragging_source: self.root.respondsToSelector(sel!(
+                draggingSession:sourceOperationMaskForDraggingContext:
+            )),
+            mask_is_copy: drag_mask() == NSDragOperation::Copy,
+            item_is_file_url: url.is_some_and(|u| u.isFileURL()),
+            item_path: url
+                .and_then(|u| u.path())
+                .map(|p| p.to_string())
+                .unwrap_or_default(),
+        }
     }
 
     /// 悬停提示。

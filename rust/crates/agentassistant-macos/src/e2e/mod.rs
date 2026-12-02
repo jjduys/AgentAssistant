@@ -10,22 +10,33 @@
 //! 需要干净存储目录时调用 [`E2e::clear_files`]。
 
 mod add_files;
+mod open_edit;
 mod screenshot;
 mod shelf_cards;
 mod skeleton;
 mod sleep;
 mod trigger;
 
+use std::cell::Cell;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::ptr::NonNull;
+use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use agentassistant_core::testing::TempDir;
+use agentassistant_core::testing::{ControlledClock, TempDir};
 use agentassistant_core::DataRoot;
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSEventMask};
-use objc2_foundation::{NSDate, NSDefaultRunLoopMode};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDidBecomeActiveNotification,
+    NSEventMask, NSRunningApplication,
+};
+use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSNotification, NSNotificationCenter};
 
 use crate::app::{self, App, AppConfig};
 use crate::launch::LaunchOptions;
@@ -51,18 +62,54 @@ const SCENARIOS: &[Scenario] = &[
     ("骨架与示踪弹", skeleton::run),
     ("永不睡眠", sleep::run),
     ("吊栏卡片", shelf_cards::run),
+    ("打开编辑拖出移出", open_edit::run),
     ("添加文件", add_files::run),
-    ("触发角与自动收起", trigger::run),
+    // 截图接收必须在触发角之前：后者会让受控时钟领先真实时间，而截图文件的创建时间取自真实文件系统。
     ("截图接收", screenshot::run),
+    ("触发角与自动收起", trigger::run),
 ];
 
 /// 整体超时。
 const WATCHDOG: Duration = Duration::from_secs(90);
 
-/// 场景上下文：访问 App、推进事件循环、布置测试数据。
+/// 场景上下文：访问 App、推进事件循环、控制时钟、观测激活、布置测试数据。
 pub struct E2e {
     mtm: MainThreadMarker,
     root: DataRoot,
+    /// 注入核心的受控时钟（包着真实时钟）。
+    clock: Arc<ControlledClock>,
+    /// 本进程收到 `NSApplicationDidBecomeActiveNotification` 的次数。
+    activations: Rc<Cell<usize>>,
+}
+
+/// 激活观测的起点（见 [`E2e::activation_mark`]）。
+#[derive(Debug, Clone, Copy)]
+pub struct ActivationMark(usize);
+
+/// “应用已激活”通知的观察者；析构时注销。
+struct ActivationObserver(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+impl ActivationObserver {
+    fn install(count: Rc<Cell<usize>>) -> Self {
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| count.set(count.get() + 1));
+        // SAFETY: 通知名是 AppKit 导出的常量；回调只在主线程（发送通知的线程）计数。
+        let token = unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(NSApplicationDidBecomeActiveNotification),
+                None,
+                None,
+                &block,
+            )
+        };
+        Self(token)
+    }
+}
+
+impl Drop for ActivationObserver {
+    fn drop(&mut self) {
+        // SAFETY: token 由 addObserverForName 返回，只注销一次。
+        unsafe { NSNotificationCenter::defaultCenter().removeObserver(self.0.as_ref()) };
+    }
 }
 
 impl E2e {
@@ -105,9 +152,33 @@ impl E2e {
         }
     }
 
-    /// 本应用此刻是否为前台激活状态。
-    pub fn app_is_active(&self) -> bool {
-        NSApplication::sharedApplication(self.mtm).isActive()
+    /// 记下激活观测起点，配合 [`E2e::activated_since`] 判断一段操作是否激活了本应用。
+    pub fn activation_mark(&self) -> ActivationMark {
+        ActivationMark(self.activations.get())
+    }
+
+    /// 自 `mark` 以来本应用是否被激活：成为系统前台应用（`NSRunningApplication`，与访达、Dock 同一视角），
+    /// 或 AppKit 发过“已激活”通知。
+    ///
+    /// 不用 `NSApplication.isActive`：非激活面板成为 key 窗口（吊栏接收 ⌘V、Esc 所需）时它也报 true，
+    /// 但系统前台应用不变、也不发激活通知，并不是激活。
+    pub fn activated_since(&self, mark: ActivationMark) -> bool {
+        NSRunningApplication::currentApplication().isActive() || self.activations.get() > mark.0
+    }
+
+    /// 冻结受控时钟：之后核心读到的时间只随 [`E2e::advance_clock`] 前进，不受机器负载影响。
+    pub fn freeze_clock(&self) {
+        self.clock.freeze();
+    }
+
+    /// 把受控时钟向后推进给定秒数。
+    pub fn advance_clock(&self, seconds: f64) {
+        self.clock.advance(Duration::from_secs_f64(seconds));
+    }
+
+    /// 让受控时钟从当前读数继续跟随真实时间。
+    pub fn resume_clock(&self) {
+        self.clock.resume();
     }
 
     /// 隔离数据根。
@@ -179,11 +250,20 @@ fn run_scenarios(root: DataRoot) -> Result<(), String> {
     nsapp.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     nsapp.finishLaunching();
 
-    let app = App::build(mtm, AppConfig::e2e(root.clone())).map_err(|e| format!("装配: {e}"))?;
+    let clock = Arc::new(ControlledClock::new(crate::ports::local_clock()));
+    let app = App::build(mtm, AppConfig::e2e(root.clone(), clock.clone()))
+        .map_err(|e| format!("装配: {e}"))?;
     app::install(app);
     app::with_app(crate::trigger::park_pointer_for_e2e);
 
-    let mut ctx = E2e { mtm, root };
+    let activations = Rc::new(Cell::new(0));
+    let _observer = ActivationObserver::install(activations.clone());
+    let mut ctx = E2e {
+        mtm,
+        root,
+        clock,
+        activations,
+    };
     ctx.spin(0.2);
     let mut result = Ok(());
     for (name, scenario) in SCENARIOS {

@@ -1,5 +1,5 @@
 //! e2e 场景·骨架与示踪弹（任务单 01）：隔离数据根下，吊栏能展开、列出托管文件名，
-//! 且展开时不激活本应用；右键菜单以“退出 AgentAssistant”结尾；测试快捷键已注册。
+//! 且展开时不激活本应用但吊栏成为 key 窗口（接收 ⌘V、Esc）；右键菜单以“退出 AgentAssistant”结尾；测试快捷键已注册。
 
 use super::{ensure, E2e, E2eResult};
 use crate::app::actions;
@@ -23,13 +23,18 @@ pub fn run(e: &mut E2e) -> E2eResult {
         "启动后吊栏应为收起状态"
     );
 
+    let mark = e.activation_mark();
     e.app(actions::toggle_shelf);
     ensure!(
         e.wait_until(1.0, |app| app.shelf.is_visible()),
         "切换后吊栏应可见"
     );
+    ensure!(
+        e.app(|app| app.shelf.is_key()),
+        "吊栏展开后应成为 key 窗口以接收 ⌘V 与 Esc"
+    );
     e.spin(0.3);
-    ensure!(!e.app_is_active(), "吊栏展开不应激活本应用");
+    ensure!(!e.activated_since(mark), "吊栏展开不应激活本应用");
     // 无访问记录时按文件时间排序，同刻创建的顺序不定，这里只断言集合。
     let mut titles = e.app(|app| app.shelf.card_titles());
     titles.sort();

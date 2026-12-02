@@ -25,10 +25,28 @@
 - [全部/10] e2e 总时长已约 36 秒（触发场景真实等待 3 秒倒计时），看门狗上限 90 秒；新增场景避免真实长等待，10 视情况把收起时钟改为可注入时间以压缩 e2e。
 - [全部] 外部点击、Esc 在 e2e 中是直接调用处理函数，未合成系统事件；真实点击列入人工清单。
 
+## 来自 04（打开、编辑、拖出与移出）
+
+- [07] 门面 `remove_file` 移出剪贴板历史文件时需同时清空其隐藏记录，已在方法注释处留位，由 07 追加。剪贴板“来源提示”用的当前编辑文件路径：编辑窗口已设 `representedURL`。
+- [10] 退出保护可直接用 `Editors::flush_all(&mut assistant)`（失败提示“有文件保存失败，已取消退出。”由 10 负责）。
+- [03/07] 门面新增 `open_file`/`open_latest_file`/`save_text`/`reload_text`/`touch_file`/`remove_file`，`OpenTarget` 从 `assistant::OpenTarget` 导出。⌃⌥Return 对应 `HotkeyRole::Latest`（e2e 为 F18）。
+- [全部] 卡片点击/×/拖出被接收经 `editor::push_card_action` 入队，事件泵执行；e2e 里改文字必须在 `e.app` 闭包外（窗口代理回调走 `with_app`，闭包内会重入丢失），且 `wait_until` 闭包内不能再调 `e.app`。
+- [全部] e2e 回收站为内存实现；真实 `FinderTrash` 有 `#[ignore]` 手动测试。本环境无法激活应用：窗口最小化与成为 key 在 e2e 里有降级路径（发同一条通知），真实最小化恢复、真实拖到访达列入人工清单。
 ## 来自 03（添加文件）
 
-- [04] 新建文档后只展开吊栏，未打开编辑窗口（原版会打开）；04 做编辑器后在 `add_files::create_document` 里对返回的文件名调用打开。`create_document` 目前丢弃了核心返回的文件名。
+- [04 已处理] 新建文档后现在会打开编辑窗口（`add_files::create_document` 对返回文件名调用 `editor::open_file`）。
 - [04/05] 吊栏内容视图已换成 `shelf/drop_canvas.rs` 的 `DropCanvas`（拖入与 ⌘V）；展开时面板 `makeKeyWindow`（不激活应用）以接收 ⌘V。
 - [全部] 时钟接口新增 `utc_offset_secs`（默认 0），外壳 `LocalClock` 用系统时区；`FakeClock::set_utc_offset_secs` 可控。
 - [全部] e2e 的粘贴/拖入用命名剪贴板，不碰通用剪贴板；真实 ⌘V、真实拖放、导入面板、真实“用此应用打开”列入人工清单。
 - [全部] 多个工作区并行跑 `--e2e` 会抢测试快捷键导致“测试用吊栏快捷键应注册成功”失败，需错开运行。
+
+## 来自 e2e 稳定性诊断（骨架激活断言、触发角偶发失败）
+
+- [全部] 判断“是否激活本应用”用 `E2e::activation_mark` + `activated_since`（系统前台应用 + 激活通知），不要用 `NSApplication.isActive`：吊栏面板成为 key 窗口（接收 ⌘V、Esc 所需）时它也报 true，但系统前台应用不变。
+- [全部] e2e 时钟是 `testing::ControlledClock`：需要等待核心计时（自动收起 3 秒、吊栏 2 秒刷新）时用 `freeze_clock` / `advance_clock` 推进并直接调用事件泵钩子，场景结束前 `resume_clock`；不要真实等待。e2e 总时长约 11 秒。
+- [全部] 注入指针期间（e2e 全程），触发角监视忽略真实键鼠事件；外部点击、Esc 仍由场景直接调用处理函数。
+
+## 来自 09（截图接收）
+
+- [10] “关于”的截图监听状态直接调用门面 `assistant.screenshot_status()`（文案由核心维护）。
+- [全部] 真实截图、屏幕录制权限下的 CGWindowList 工具栏检测、真实通知列入人工清单；全局按键监听按规格不做。e2e 用隔离目录模式（`ScreenshotsIn`），截图文件的创建时间取自真实文件系统，所以截图场景须排在会让受控时钟领先真实时间的场景（触发角）之前。

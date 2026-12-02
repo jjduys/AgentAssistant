@@ -11,6 +11,8 @@
 //!   03/04 在拖入、拖出开始与结束时调用 `app.assistant.set_dragging(..)`。
 //!
 //! e2e 注入：`inject_pointer` 用给定的指针位置序列取代真实鼠标，不合成任何系统级事件。
+//! 注入期间监视回调忽略真实键鼠事件（主人同时在用电脑时，真实点击、按键不得干扰场景），
+//! 外部点击与 Esc 由 e2e 直接调用 [`handle_click`] / [`handle_key_down`] 驱动。
 
 use std::ptr::NonNull;
 
@@ -98,6 +100,11 @@ impl TriggerWatch {
         self.injected = state.map(|(point, mouse_down)| InjectedPointer { point, mouse_down });
     }
 
+    /// 是否处于注入状态：此时真实鼠标位置与监视到的真实键鼠事件都不参与判定。
+    fn injecting(&self) -> bool {
+        self.injected.is_some()
+    }
+
     /// 是否已安装外部点击监视（e2e 断言用）。
     pub fn monitors_installed(&self) -> bool {
         self.monitors.is_some()
@@ -114,7 +121,11 @@ impl TriggerWatch {
 
         // 全局监视：其他应用里的点击一定在吊栏以外。
         let global = RcBlock::new(move |_event: NonNull<NSEvent>| {
-            crate::app::with_app(|app| handle_click(app, ClickTarget::Other));
+            crate::app::with_app(|app| {
+                if !app.trigger.injecting() {
+                    handle_click(app, ClickTarget::Other);
+                }
+            });
         });
         if let Some(handle) = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mouse, &global)
         {
@@ -125,18 +136,22 @@ impl TriggerWatch {
         let local = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
             // SAFETY: AppKit 保证回调期间 event 指针有效。
             let ev = unsafe { event.as_ref() };
-            let consumed = match ev.r#type() {
-                NSEventType::KeyDown => {
-                    let in_shelf = click_target(mtm, ev) == ClickTarget::ShelfWindow;
-                    crate::app::with_app(|app| handle_key_down(app, ev.keyCode(), in_shelf))
-                        .unwrap_or(false)
+            let target = click_target(mtm, ev);
+            let consumed = crate::app::with_app(|app| {
+                if app.trigger.injecting() {
+                    return false;
                 }
-                _ => {
-                    let target = click_target(mtm, ev);
-                    crate::app::with_app(|app| handle_click(app, target));
-                    false
+                match ev.r#type() {
+                    NSEventType::KeyDown => {
+                        handle_key_down(app, ev.keyCode(), target == ClickTarget::ShelfWindow)
+                    }
+                    _ => {
+                        handle_click(app, target);
+                        false
+                    }
                 }
-            };
+            })
+            .unwrap_or(false);
             if consumed {
                 std::ptr::null_mut()
             } else {

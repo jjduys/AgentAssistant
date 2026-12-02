@@ -140,13 +140,16 @@ fn finish(app: &mut App, report: &AddReport, expand: bool) {
 }
 
 /// 新建文档：输入名称（默认“未命名”）→ 核心写入初始内容 → 展开吊栏，新文件成为最新。
-/// 输入：扩展名。取消则只展开吊栏。（打开编辑窗口归任务单 04。）
+/// 输入：扩展名。取消则只展开吊栏；成功后打开新文件的编辑窗口（原版行为）。
 pub fn create_document(app: &mut App, ext: &str) {
     actions::hide_shelf(app);
     let title = new_document_dialog_title(ext);
     match dialogs::prompt_text(app.mtm, &title, DEFAULT_NEW_DOCUMENT_NAME) {
         Some(input) => match app.assistant.create_document(&input, ext) {
-            Ok(_) => actions::show_shelf(app),
+            Ok(name) => {
+                actions::show_shelf(app);
+                crate::editor::open_file(app, &name);
+            }
             Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
         },
         None => actions::show_shelf(app),

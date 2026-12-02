@@ -240,6 +240,18 @@ fn paste_and_import_files(e: &E2e) -> E2eResult {
     Ok(())
 }
 
+/// 关闭某文件的编辑窗口（走用户点关闭按钮的路径）。
+fn close_editor(e: &E2e, name: &str) -> E2eResult {
+    if let Some(window) = e.app(|app| app.editors.window(name)) {
+        window.performClose(None);
+        ensure!(
+            e.wait_until(2.0, |app| !app.editors.has_window(name)),
+            "{name} 的窗口应能关闭"
+        );
+    }
+    Ok(())
+}
+
 fn create_documents(e: &E2e) -> E2eResult {
     e.clear_files()?;
 
@@ -256,9 +268,14 @@ fn create_documents(e: &E2e) -> E2eResult {
         stored_names(e)
     );
     ensure!(
-        newest_card(e).as_deref() == Some("周报.md") && e.app(|app| app.shelf.is_visible()),
-        "新建后吊栏应展开且新文件成为最新"
+        newest_card(e).as_deref() == Some("周报.md"),
+        "新建后新文件应成为最新卡片"
     );
+    ensure!(
+        e.app(|app| app.editors.has_window("周报.md")),
+        "新建文档后应打开其编辑窗口（原版行为）"
+    );
+    close_editor(e, "周报.md")?;
 
     // 默认名称“未命名”，五种初始内容。
     let cases = [
@@ -286,6 +303,11 @@ fn create_documents(e: &E2e) -> E2eResult {
             "{name} 应是最新卡片，实际 {:?}",
             newest_card(e)
         );
+        ensure!(
+            e.app(|app| app.editors.has_window(name)),
+            "{name} 新建后应打开编辑窗口"
+        );
+        close_editor(e, name)?;
     }
 
     // 取消：不新增文件。
@@ -297,6 +319,7 @@ fn create_documents(e: &E2e) -> E2eResult {
     e.app(action);
     ensure!(stored_names(e) == before, "取消新建不应产生文件");
     e.app(crate::app::actions::hide_shelf);
+    super::open_edit::settle_inactive(e);
     Ok(())
 }
 

@@ -27,7 +27,7 @@ pub fn run(e: &mut E2e) -> E2eResult {
 
     // 空闲与会话外：历史图片、会话外新图都不导入。
     write("截图-history.png")?;
-    e.spin(0.5);
+    e.spin(0.3);
     write("截图-outside-session.png")?;
     e.spin(0.8);
     ensure!(
@@ -40,6 +40,8 @@ pub fn run(e: &mut E2e) -> E2eResult {
         "空闲状态文案不对：{idle}"
     );
 
+    // 冻结受控时钟：稳定等待靠推进时钟，不真实等待。
+    e.freeze_clock();
     // 会话内：普通命名图片不导入，截图命名图片恰导入一张。
     e.app(|app| {
         app.assistant
@@ -50,11 +52,14 @@ pub fn run(e: &mut E2e) -> E2eResult {
         "会话开始后应等待文件"
     );
     write("ordinary-image.png")?;
-    e.spin(1.2);
+    settle(e, 1.2);
     ensure!(!stored("ordinary-image.png"), "普通命名图片不应被当作截图");
     write("截图-current-session.png")?;
     ensure!(
-        e.wait_until(6.0, |_| stored("截图-current-session.png")),
+        {
+            settle(e, 1.2);
+            e.wait_until(2.0, |_| stored("截图-current-session.png"))
+        },
         "会话内的截图应被导入"
     );
     ensure!(
@@ -87,5 +92,13 @@ pub fn run(e: &mut E2e) -> E2eResult {
         app.assistant.cancel_screenshot_session();
         actions::hide_shelf(app);
     });
+    e.resume_clock();
     Ok(())
+}
+
+/// 让事件泵先看到文件，再把受控时钟推进 `seconds` 秒，最后再给事件泵一次扫描机会。
+fn settle(e: &E2e, seconds: f64) {
+    e.spin(0.3);
+    e.advance_clock(seconds);
+    e.spin(0.3);
 }

@@ -273,10 +273,22 @@ fn periodic_refresh(e: &E2e) -> E2eResult {
         "应先有 1 张卡片"
     );
 
-    // 外部新增文件：吊栏可见时应在刷新周期（2 秒）内出现新卡片。
+    // 外部新增文件：吊栏可见时满 2 秒刷新出现新卡片。时钟冻结后只随推进前进，事件泵钩子直接调用。
+    // 展开时刻已在冻结前，先刷新一次让计时从冻结时刻起算。
+    e.freeze_clock();
+    e.advance_clock(2.0);
+    e.app(crate::shelf::tick);
     seed(e, "二.md", b"2", 0)?;
+    e.advance_clock(1.9);
+    e.app(crate::shelf::tick);
     ensure!(
-        e.wait_until(4.0, |app| app.shelf.card_titles().len() == 2),
+        e.app(|app| app.shelf.card_titles()).len() == 1,
+        "不足 2 秒不应刷新"
+    );
+    e.advance_clock(0.1);
+    e.app(crate::shelf::tick);
+    ensure!(
+        e.app(|app| app.shelf.card_titles()).len() == 2,
         "吊栏可见时应每 2 秒刷新并出现新卡片"
     );
     ensure!(
@@ -286,10 +298,15 @@ fn periodic_refresh(e: &E2e) -> E2eResult {
 
     // 内容不变：再过两个刷新周期也不应重建。
     let rebuilds = e.app(|app| app.shelf.rebuild_count());
-    e.spin(4.5);
+    for _ in 0..2 {
+        e.advance_clock(2.0);
+        e.app(crate::shelf::tick);
+    }
+    e.spin(0.2);
     ensure!(
         e.app(|app| app.shelf.rebuild_count()) == rebuilds,
         "内容不变时不应重建卡片"
     );
+    e.resume_clock();
     close_shelf(e)
 }
