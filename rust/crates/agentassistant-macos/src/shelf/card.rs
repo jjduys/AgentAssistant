@@ -90,6 +90,8 @@ define_class!(
             let item = self.dragging_item(point);
             let items = NSArray::from_retained_slice(&[item]);
             let source: &ProtocolObject<dyn NSDraggingSource> = ProtocolObject::from_ref(self);
+            // 拖拽中吊栏不自动收起（任务单 05 约定）。
+            crate::app::with_app(|app| app.assistant.set_dragging(true));
             let _ = self.beginDraggingSessionWithItems_event_source(&items, event, source);
         }
 
@@ -147,6 +149,7 @@ define_class!(
 
         #[unsafe(method(draggingSession:endedAtPoint:operation:))]
         fn drag_ended(&self, _session: &NSDraggingSession, _point: NSPoint, operation: NSDragOperation) {
+            crate::app::with_app(|app| app.assistant.set_dragging(false));
             // 被其他应用接收（操作非空）才算一次访问。
             if operation != NSDragOperation::None {
                 push_card_action(CardAction::DragAccepted(self.ivars().name.clone()));
@@ -159,7 +162,10 @@ impl CardView {
     /// 构造。输入：卡片视图模型、frame。输出：未加入父视图的卡片根视图。
     fn create(mtm: MainThreadMarker, card: &ShelfCard, frame: NSRect) -> Retained<Self> {
         let close = NSButton::new(mtm);
-        close.setFrame(NSRect::new(NSPoint::new(95.0, 47.0), NSSize::new(17.0, 17.0)));
+        close.setFrame(NSRect::new(
+            NSPoint::new(95.0, 47.0),
+            NSSize::new(17.0, 17.0),
+        ));
         close.setBordered(false);
         close.setImage(
             NSImage::imageWithSystemSymbolName_accessibilityDescription(

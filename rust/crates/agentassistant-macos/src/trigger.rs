@@ -1,7 +1,274 @@
 //! 触发角采样、自动收起与外部点击监视（任务单 05）。
 //!
-//! 占位：`TriggerWatch` 已作为 `App` 的字段接线；任务单 05 在本文件实现，必要时把它改成目录模块。
+//! 职责：
+//! - 每个事件泵周期（100 毫秒，[`tick`] 挂在 `runloop::TICK_HOOKS`）取出“事实”（鼠标位置、各屏 frame、
+//!   吊栏窗口位置、鼠标键状态、是否被阻止），交给核心 `Assistant::sample_pointer` 判定，
+//!   按结果展开（贴在触发角所在屏幕）或收起吊栏；
+//! - 安装 NSEvent 全局/本地鼠标按下监视：点击吊栏以外任何位置收起（不含菜单栏图标与“＋”菜单弹出期间）；
+//!   吊栏内按 Esc 收起；
+//! - 给其他功能留的接口：03 在“＋”菜单弹出前后调用 `app.trigger.set_block(TriggerBlock::AddMenu, ..)`；
+//!   08/10 在设置/关于窗口显示、关闭时调用 `set_block(TriggerBlock::Settings / About, ..)`；
+//!   03/04 在拖入、拖出开始与结束时调用 `app.assistant.set_dragging(..)`。
+//!
+//! e2e 注入：`inject_pointer` 用给定的指针位置序列取代真实鼠标，不合成任何系统级事件。
 
-/// 触发角采样、自动收起与外部点击监视的外壳状态（占位）。
+use std::ptr::NonNull;
+
+use agentassistant_core::assistant::{PointerSample, ShelfSignal};
+use agentassistant_core::shelf_policy::{Point, Rect};
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSEvent, NSEventMask, NSEventType, NSScreen};
+use objc2_foundation::NSRect;
+
+use crate::app::{actions, App};
+use crate::dialogs;
+
+/// Esc 的键码。
+const KEY_ESCAPE: u16 = 53;
+
+/// 吊栏以外会阻止触发角展开（或暂停自动收起）的外壳状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // `About` 由任务单 10 接线
+pub enum TriggerBlock {
+    /// 设置窗口可见：阻止触发角展开。
+    Settings,
+    /// 关于窗口显示中：阻止触发角展开。
+    About,
+    /// 吊栏右侧“＋”菜单弹出期间：暂停自动收起，且点击不触发外部点击收起。
+    AddMenu,
+}
+
+/// 点击事件落在哪里（决定是否算“吊栏以外”）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClickTarget {
+    /// 吊栏窗口内。
+    ShelfWindow,
+    /// 菜单栏图标。
+    StatusItem,
+    /// 其他位置（其他窗口、其他应用）。
+    Other,
+}
+
+/// e2e 注入的鼠标状态。
+#[derive(Debug, Clone, Copy)]
+struct InjectedPointer {
+    point: Point,
+    mouse_down: bool,
+}
+
+/// NSEvent 监视句柄；析构时移除。
+struct Monitors {
+    handles: Vec<Retained<AnyObject>>,
+}
+
+impl Drop for Monitors {
+    fn drop(&mut self) {
+        for handle in &self.handles {
+            // SAFETY: 句柄由 addGlobal/LocalMonitor 返回，类型正确，且只移除一次。
+            unsafe { NSEvent::removeMonitor(handle) };
+        }
+    }
+}
+
+/// 触发角采样、自动收起与外部点击监视的外壳状态。
 #[derive(Default)]
-pub struct TriggerWatch {}
+pub struct TriggerWatch {
+    settings_visible: bool,
+    about_visible: bool,
+    add_menu_open: bool,
+    injected: Option<InjectedPointer>,
+    monitors: Option<Monitors>,
+}
+
+impl TriggerWatch {
+    /// 设置或清除一种阻止状态。
+    pub fn set_block(&mut self, block: TriggerBlock, on: bool) {
+        match block {
+            TriggerBlock::Settings => self.settings_visible = on,
+            TriggerBlock::About => self.about_visible = on,
+            TriggerBlock::AddMenu => self.add_menu_open = on,
+        }
+    }
+
+    /// 注入鼠标状态（e2e 用）：`Some((位置, 是否按着鼠标键))` 取代真实鼠标，`None` 恢复真实鼠标。
+    pub fn inject_pointer(&mut self, state: Option<(Point, bool)>) {
+        self.injected = state.map(|(point, mouse_down)| InjectedPointer { point, mouse_down });
+    }
+
+    /// 是否已安装外部点击监视（e2e 断言用）。
+    pub fn monitors_installed(&self) -> bool {
+        self.monitors.is_some()
+    }
+
+    /// 首次采样时安装全局与本地鼠标监视（幂等）。
+    fn ensure_monitors(&mut self, mtm: MainThreadMarker) {
+        if self.monitors.is_some() {
+            return;
+        }
+        let mouse =
+            NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+        let mut handles = Vec::new();
+
+        // 全局监视：其他应用里的点击一定在吊栏以外。
+        let global = RcBlock::new(move |_event: NonNull<NSEvent>| {
+            crate::app::with_app(|app| handle_click(app, ClickTarget::Other));
+        });
+        if let Some(handle) = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mouse, &global)
+        {
+            handles.push(handle);
+        }
+
+        // 本地监视：本应用内的点击与按键，先判定落点再放行事件。
+        let local = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit 保证回调期间 event 指针有效。
+            let ev = unsafe { event.as_ref() };
+            let consumed = match ev.r#type() {
+                NSEventType::KeyDown => {
+                    let in_shelf = click_target(mtm, ev) == ClickTarget::ShelfWindow;
+                    crate::app::with_app(|app| handle_key_down(app, ev.keyCode(), in_shelf))
+                        .unwrap_or(false)
+                }
+                _ => {
+                    let target = click_target(mtm, ev);
+                    crate::app::with_app(|app| handle_click(app, target));
+                    false
+                }
+            };
+            if consumed {
+                std::ptr::null_mut()
+            } else {
+                event.as_ptr()
+            }
+        });
+        let local_mask = mouse | NSEventMask::KeyDown;
+        // SAFETY: 回调返回原事件指针或空指针，均合法。
+        if let Some(handle) =
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(local_mask, &local) }
+        {
+            handles.push(handle);
+        }
+        self.monitors = Some(Monitors { handles });
+    }
+}
+
+/// 判断事件落点：吊栏窗口、菜单栏图标（状态栏窗口）或其他。
+fn click_target(mtm: MainThreadMarker, event: &NSEvent) -> ClickTarget {
+    let Some(window) = event.window(mtm) else {
+        return ClickTarget::Other;
+    };
+    if window.downcast_ref::<crate::shelf::ShelfPanel>().is_some() {
+        return ClickTarget::ShelfWindow;
+    }
+    let object: &AnyObject = &window;
+    if object
+        .class()
+        .name()
+        .to_string_lossy()
+        .contains("StatusBar")
+    {
+        return ClickTarget::StatusItem;
+    }
+    ClickTarget::Other
+}
+
+/// 鼠标按下：吊栏可见、不在“＋”菜单期间、落点在吊栏与菜单栏图标之外 → 收起。
+/// 输入：落点分类。供监视回调与 e2e 直接调用。
+pub fn handle_click(app: &mut App, target: ClickTarget) {
+    if app.shelf.is_visible() && !app.trigger.add_menu_open && target == ClickTarget::Other {
+        actions::hide_shelf(app);
+    }
+}
+
+/// 按键：吊栏内按 Esc 收起并吞掉该事件。输出：事件是否已被消费。
+pub fn handle_key_down(app: &mut App, key_code: u16, in_shelf_window: bool) -> bool {
+    if in_shelf_window && key_code == KEY_ESCAPE && app.shelf.is_visible() {
+        actions::hide_shelf(app);
+        return true;
+    }
+    false
+}
+
+/// 各屏幕完整 frame（核心坐标）。
+fn screen_frames(mtm: MainThreadMarker) -> Vec<NSRect> {
+    NSScreen::screens(mtm).iter().map(|s| s.frame()).collect()
+}
+
+fn core_rect(r: NSRect) -> Rect {
+    Rect {
+        x: r.origin.x,
+        y: r.origin.y,
+        width: r.size.width,
+        height: r.size.height,
+    }
+}
+
+/// 事件泵钩子：采样一次，按核心给出的信号展开或收起吊栏。
+pub fn tick(app: &mut App) {
+    app.trigger.ensure_monitors(app.mtm);
+
+    let (pointer, mouse_down) = match app.trigger.injected {
+        Some(injected) => (injected.point, injected.mouse_down),
+        None => {
+            let mouse = NSEvent::mouseLocation();
+            (
+                Point {
+                    x: mouse.x,
+                    y: mouse.y,
+                },
+                NSEvent::pressedMouseButtons() != 0,
+            )
+        }
+    };
+    let ns_screens = screen_frames(app.mtm);
+    let modal = NSApplication::sharedApplication(app.mtm)
+        .modalWindow()
+        .is_some();
+    let sample = PointerSample {
+        pointer,
+        screens: ns_screens.iter().copied().map(core_rect).collect(),
+        shelf_frame: app.shelf.is_visible().then(|| app.shelf.panel_frame()),
+        mouse_down,
+        trigger_blocked: modal || app.trigger.settings_visible || app.trigger.about_visible,
+        dismissal_paused: app.trigger.add_menu_open,
+    };
+    match app.assistant.sample_pointer(&sample) {
+        ShelfSignal::None => {}
+        ShelfSignal::Show { screen } => show_on_screen(app, screen),
+        ShelfSignal::Hide => actions::hide_shelf(app),
+    }
+}
+
+/// 在第 `index` 个屏幕上展开吊栏（贴该屏幕可见区的触发角一侧）；读取失败时提示错误。
+fn show_on_screen(app: &mut App, index: usize) {
+    let screens = NSScreen::screens(app.mtm);
+    let Some(screen) = screens.iter().nth(index) else {
+        return;
+    };
+    match app.assistant.shelf_view() {
+        Ok(view) => {
+            let frame = app.assistant.shelf_frame(core_rect(screen.visibleFrame()));
+            app.shelf.present(frame, &view);
+        }
+        Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
+    }
+}
+
+/// e2e 启动时把注入指针停在主屏中央，避免真实鼠标恰好停在触发角而干扰其他场景。
+pub fn park_pointer_for_e2e(app: &mut App) {
+    let frame = NSScreen::mainScreen(app.mtm)
+        .map(|s| core_rect(s.frame()))
+        .unwrap_or(Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 800.0,
+        });
+    let center = Point {
+        x: frame.x + frame.width / 2.0,
+        y: frame.y + frame.height / 2.0,
+    };
+    app.trigger.inject_pointer(Some((center, false)));
+}

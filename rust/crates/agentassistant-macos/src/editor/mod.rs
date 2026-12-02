@@ -19,9 +19,7 @@ use agentassistant_core::assistant::OpenTarget;
 use agentassistant_core::Assistant;
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{
-    NSApplication, NSColor, NSImageView, NSTextField, NSTextView, NSWindow,
-};
+use objc2_app_kit::{NSApplication, NSColor, NSImageView, NSTextField, NSTextView, NSWindow};
 use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle, NSString};
 
 use crate::app::{actions, with_app, App};
@@ -187,12 +185,10 @@ impl Editors {
         Some(self.windows.get(name)?.dirty)
     }
 
-    /// 模拟用户把文本窗口的内容改成 `text`：与键盘输入走同一条 `textDidChange` 路径。
-    pub fn type_text(&mut self, name: &str, text: &str) {
-        if let Some(view) = self.windows.get(name).and_then(|w| w.text.clone()) {
-            view.setString(&NSString::from_str(text));
-            view.didChangeText();
-        }
+    /// 文本窗口里的 NSTextView（e2e 在 `App` 闭包外改文字，走与键盘输入相同的 `textDidChange` 路径；
+    /// 不能在闭包内改，否则窗口代理回调会遇到 App 重入而丢失）。
+    pub fn text_view(&self, name: &str) -> Option<Retained<NSTextView>> {
+        self.windows.get(name)?.text.clone()
     }
 
     /// 保存全部窗口的未保存改动（退出前调用，任务单 10）。任一失败返回 `false`。

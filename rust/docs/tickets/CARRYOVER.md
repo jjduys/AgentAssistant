@@ -15,3 +15,20 @@
 
 - [10] 状态行 tooltip 未显示（muda 0.22 无接口），核心已有 `sleep_status_tooltip()`。
 - [全部] e2e 的“点击菜单”是直接调用动作函数；菜单只在显示特征变化时重建。
+
+## 来自 05（触发角与自动收起）
+
+- [03] 弹出吊栏“＋”菜单前后调用 `app.trigger.set_block(TriggerBlock::AddMenu, true/false)`。
+- [03/04] 拖入、拖出开始/结束时调用 `app.assistant.set_dragging(bool)`（拖拽中不自动收起）。
+- [08/10] 设置窗口、关于窗口显示/关闭时调用 `set_block(TriggerBlock::Settings/About, ..)`；`TriggerBlock::About` 目前带 `#[allow(dead_code)]`，10 接线后去掉。
+- [08] 触发角改变时调用门面已有的 `set_trigger_corner`。
+- [全部/10] e2e 总时长已约 36 秒（触发场景真实等待 3 秒倒计时），看门狗上限 90 秒；新增场景避免真实长等待，10 视情况把收起时钟改为可注入时间以压缩 e2e。
+- [全部] 外部点击、Esc 在 e2e 中是直接调用处理函数，未合成系统事件；真实点击列入人工清单。
+
+## 来自 04（打开、编辑、拖出与移出）
+
+- [07] 门面 `remove_file` 移出剪贴板历史文件时需同时清空其隐藏记录，已在方法注释处留位，由 07 追加。剪贴板“来源提示”用的当前编辑文件路径：编辑窗口已设 `representedURL`。
+- [10] 退出保护可直接用 `Editors::flush_all(&mut assistant)`（失败提示“有文件保存失败，已取消退出。”由 10 负责）。
+- [03/07] 门面新增 `open_file`/`open_latest_file`/`save_text`/`reload_text`/`touch_file`/`remove_file`，`OpenTarget` 从 `assistant::OpenTarget` 导出。⌃⌥Return 对应 `HotkeyRole::Latest`（e2e 为 F18）。
+- [全部] 卡片点击/×/拖出被接收经 `editor::push_card_action` 入队，事件泵执行；e2e 里改文字必须在 `e.app` 闭包外（窗口代理回调走 `with_app`，闭包内会重入丢失），且 `wait_until` 闭包内不能再调 `e.app`。
+- [全部] e2e 回收站为内存实现；真实 `FinderTrash` 有 `#[ignore]` 手动测试。本环境无法激活应用：窗口最小化与成为 key 在 e2e 里有降级路径（发同一条通知），真实最小化恢复、真实拖到访达列入人工清单。

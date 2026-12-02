@@ -19,3 +19,24 @@ impl Trash for FinderTrash {
             .map_err(|e| io::Error::other(e.localizedDescription().to_string()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 手动验证（会短暂写入真实废纸篓并自行清理）：`cargo test -p agentassistant-macos -- --ignored`。
+    #[test]
+    #[ignore = "会触碰真实废纸篓，仅手动运行"]
+    fn 移到废纸篓后原处消失() {
+        let name = format!("aars-trash-test-{}.txt", std::process::id());
+        let path = std::env::temp_dir().join(&name);
+        std::fs::write(&path, "x").unwrap();
+        FinderTrash.move_to_trash(&path).unwrap();
+        assert!(!path.exists());
+        let trashed = std::path::PathBuf::from(std::env::var("HOME").unwrap())
+            .join(".Trash")
+            .join(&name);
+        assert!(trashed.exists(), "应出现在废纸篓");
+        let _ = std::fs::remove_file(trashed);
+    }
+}

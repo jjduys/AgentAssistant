@@ -26,7 +26,9 @@ impl Fixture {
             _tmp: tmp,
             root,
             // 文件落盘时间是真实时间，时钟从“现在”起步，才能保证后续访问晚于文件修改时间
-            clock: Arc::new(FakeClock::at(std::time::SystemTime::now() + Duration::from_secs(5))),
+            clock: Arc::new(FakeClock::at(
+                std::time::SystemTime::now() + Duration::from_secs(5),
+            )),
             trash: Arc::new(MemoryTrash::default()),
         }
     }

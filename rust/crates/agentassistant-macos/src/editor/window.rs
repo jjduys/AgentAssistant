@@ -79,10 +79,7 @@ fn make_window(mtm: MainThreadMarker, name: &str, path: &std::path::Path) -> Ret
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable;
-    let rect = NSRect::new(
-        NSPoint::ZERO,
-        NSSize::new(INITIAL_SIZE.0, INITIAL_SIZE.1),
-    );
+    let rect = NSRect::new(NSPoint::ZERO, NSSize::new(INITIAL_SIZE.0, INITIAL_SIZE.1));
     // SAFETY: 参数均为有效值；窗口由 Retained 持有。
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -160,9 +157,10 @@ pub fn build_text(
     text_view.setAutomaticDashSubstitutionEnabled(false);
     text_view.setAutomaticTextReplacementEnabled(false);
     text_view.setContinuousSpellCheckingEnabled(false);
-    text_view.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(14.0, unsafe {
-        NSFontWeightRegular
-    })));
+    text_view.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(
+        14.0,
+        unsafe { NSFontWeightRegular },
+    )));
     text_view.setTextContainerInset(NSSize::new(22.0, 20.0));
     text_view.setString(&NSString::from_str(text));
     text_view.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
