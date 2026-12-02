@@ -10,7 +10,9 @@
 //! 需要干净存储目录时调用 [`E2e::clear_files`]。
 
 mod add_files;
+mod clipboard;
 mod open_edit;
+mod screenshot;
 mod shelf_cards;
 mod skeleton;
 mod sleep;
@@ -60,9 +62,13 @@ type Scenario = (&'static str, fn(&mut E2e) -> E2eResult);
 const SCENARIOS: &[Scenario] = &[
     ("骨架与示踪弹", skeleton::run),
     ("永不睡眠", sleep::run),
+    // 截图接收必须排在会推进受控时钟的场景（吊栏卡片、触发角）之前：它们让时钟领先真实时间，
+    // 而截图文件的创建时间取自真实文件系统，领先后会被当作会话开始之前的文件。
+    ("截图接收", screenshot::run),
     ("吊栏卡片", shelf_cards::run),
     ("打开编辑拖出移出", open_edit::run),
     ("添加文件", add_files::run),
+    ("剪贴板历史", clipboard::run),
     ("触发角与自动收起", trigger::run),
 ];
 

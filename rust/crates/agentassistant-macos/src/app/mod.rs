@@ -43,6 +43,8 @@ pub struct AppConfig {
     pub ports: Ports,
     /// 是否轮询通用剪贴板（e2e 下为 false，绝不读写通用剪贴板）。
     pub poll_clipboard: bool,
+    /// 是否使用系统截图事件（通知与工具栏检测）；e2e 为隔离目录模式，不使用。
+    pub system_screenshot_events: bool,
 }
 
 impl AppConfig {
@@ -54,18 +56,21 @@ impl AppConfig {
             interactive: true,
             ports: ports::system_ports(),
             poll_clipboard: true,
+            system_screenshot_events: true,
         }
     }
 
     /// e2e 配置：测试快捷键（F17/F18/F19 + ⌃⌥⌘）、无模态对话框、内存命令执行、
-    /// 受控时钟（场景可冻结并推进时间，见 `e2e::E2e::advance_clock`）。
+    /// 受控时钟（场景可冻结并推进时间，见 `e2e::E2e::advance_clock`）、截图隔离目录模式。
     pub fn e2e(root: DataRoot, clock: Arc<ControlledClock>) -> Self {
+        let screenshot_dir = screenshot_source::e2e_watch_dir(&root);
         Self {
             root,
             hotkeys: HotkeyPlan::e2e(),
             interactive: false,
-            ports: ports::e2e_ports(clock),
+            ports: ports::e2e_ports(clock, screenshot_dir),
             poll_clipboard: false,
+            system_screenshot_events: false,
         }
     }
 }
@@ -110,6 +115,7 @@ impl App {
     /// 装配应用。输入：主线程标记与配置。输出：App；核心打开失败或系统组件创建失败时返回中文原因。
     pub fn build(mtm: MainThreadMarker, config: AppConfig) -> Result<Self, String> {
         dialogs::set_interactive(config.interactive);
+        let system_screenshot_events = config.system_screenshot_events;
         let clock = config.ports.clock.clone();
         let assistant = Assistant::open(config.root, config.ports).map_err(|e| e.to_string())?;
         let hotkeys = Hotkeys::new(&config.hotkeys)?;
@@ -127,7 +133,7 @@ impl App {
             sleep_menu: Default::default(),
             clipboard: clipboard_monitor::ClipboardMonitor::new(config.poll_clipboard),
             settings_window: Default::default(),
-            screenshots: Default::default(),
+            screenshots: screenshot_source::ScreenshotSource::new(system_screenshot_events),
             about: Default::default(),
             main_menu: Default::default(),
         };

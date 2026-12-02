@@ -241,7 +241,9 @@ fn path_extension(path: &str) -> Option<String> {
 /// 启发式：至少两个非空行，类代码行不少于两行且占比不低于 0.4。
 pub fn looks_like_code(text: &str) -> bool {
     let lines: Vec<&str> = text
-        .split(['\n', '\r', '\u{0B}', '\u{0C}', '\u{85}', '\u{2028}', '\u{2029}'])
+        .split([
+            '\n', '\r', '\u{0B}', '\u{0C}', '\u{85}', '\u{2028}', '\u{2029}',
+        ])
         .map(|l| l.trim_matches(char::is_whitespace))
         .filter(|l| !l.is_empty())
         .collect();
@@ -370,7 +372,12 @@ fn parse_iso8601(s: &str) -> Option<i64> {
                 _ => return None,
             };
             let digits: String = rest[1..].chars().filter(char::is_ascii_digit).collect();
-            let (oh, om) = (digits.get(0..2)?.parse::<i64>().ok()?, digits.get(2..4).map_or(Some(0), |v| v.parse::<i64>().ok())?);
+            let (oh, om) = (
+                digits.get(0..2)?.parse::<i64>().ok()?,
+                digits
+                    .get(2..4)
+                    .map_or(Some(0), |v| v.parse::<i64>().ok())?,
+            );
             sign * (oh * 3600 + om * 60)
         }
     };
@@ -396,7 +403,9 @@ fn load_entries(path: &std::path::Path) -> Vec<ClipboardEntry> {
     let mut entries = Vec::new();
     for item in &items {
         let (Some(date), Some(text)) = (
-            item.get("date").and_then(Value::as_str).and_then(parse_iso8601),
+            item.get("date")
+                .and_then(Value::as_str)
+                .and_then(parse_iso8601),
             item.get("text").and_then(Value::as_str),
         ) else {
             return Vec::new();
@@ -459,7 +468,8 @@ impl ClipboardHistory {
 
     /// 设置保留天数（夹到 1–30）。
     pub fn set_retention_days(&mut self, days: u32) {
-        self.retention_days = days.clamp(*RETENTION_DAYS_RANGE.start(), *RETENTION_DAYS_RANGE.end());
+        self.retention_days =
+            days.clamp(*RETENTION_DAYS_RANGE.start(), *RETENTION_DAYS_RANGE.end());
     }
 
     /// 是否记录剪贴板。
@@ -508,7 +518,8 @@ impl ClipboardHistory {
         now: SystemTime,
         utc_offset_of: &dyn Fn(i64) -> i64,
     ) -> CoreResult<bool> {
-        if text.trim_matches(char::is_whitespace).is_empty() || text.chars().count() > MAXIMUM_LENGTH
+        if text.trim_matches(char::is_whitespace).is_empty()
+            || text.chars().count() > MAXIMUM_LENGTH
         {
             return Ok(false);
         }

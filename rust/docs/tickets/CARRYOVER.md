@@ -45,3 +45,8 @@
 - [全部] 判断“是否激活本应用”用 `E2e::activation_mark` + `activated_since`（系统前台应用 + 激活通知），不要用 `NSApplication.isActive`：吊栏面板成为 key 窗口（接收 ⌘V、Esc 所需）时它也报 true，但系统前台应用不变。
 - [全部] e2e 时钟是 `testing::ControlledClock`：需要等待核心计时（自动收起 3 秒、吊栏 2 秒刷新）时用 `freeze_clock` / `advance_clock` 推进并直接调用事件泵钩子，场景结束前 `resume_clock`；不要真实等待。e2e 总时长约 11 秒。
 - [全部] 注入指针期间（e2e 全程），触发角监视忽略真实键鼠事件；外部点击、Esc 仍由场景直接调用处理函数。
+
+## 来自 09（截图接收）
+
+- [10] “关于”的截图监听状态直接调用门面 `assistant.screenshot_status()`（文案由核心维护）。
+- [全部] 真实截图、屏幕录制权限下的 CGWindowList 工具栏检测、真实通知列入人工清单；全局按键监听按规格不做。e2e 用隔离目录模式（`ScreenshotsIn`），截图文件的创建时间取自真实文件系统，所以截图场景须排在会推进受控时钟的场景（吊栏卡片、触发角）之前。

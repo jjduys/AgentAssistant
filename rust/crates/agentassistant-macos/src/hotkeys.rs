@@ -55,7 +55,7 @@ impl HotkeyPlan {
             bindings: vec![
                 (HotkeyRole::Shelf, HotKey::new(test_mods, Code::F17)),
                 (HotkeyRole::Latest, HotKey::new(test_mods, Code::F18)),
-            (HotkeyRole::Clipboard, HotKey::new(test_mods, Code::F19)),
+                (HotkeyRole::Clipboard, HotKey::new(test_mods, Code::F19)),
             ],
         }
     }

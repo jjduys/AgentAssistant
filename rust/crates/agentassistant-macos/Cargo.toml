@@ -18,6 +18,9 @@ objc2-app-kit = "0.3.2"
 tray-icon = "0.27.0"
 global-hotkey = "0.10.0"
 block2 = "0.6.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+libc = "0.2"
 
 [lints]
 workspace = true
