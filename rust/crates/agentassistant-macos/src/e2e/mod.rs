@@ -91,6 +91,7 @@ const SCENARIOS: &[Scenario] = &[
     ("菜单、关于、退出保护", menus::run),
     ("模态期间事件泵", modal::run),
     ("单击吊栏卡片即打开", single_click::run),
+    ("单击卡片打开吊栏全部可见文件", single_click::run_visible),
 ];
 
 /// 整体超时。

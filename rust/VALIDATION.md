@@ -185,3 +185,11 @@
 - 未验证项新规则：e2e 里任何因环境降级而没有真实执行的断言，必须经 `E2e::unverified` 以固定前缀行报告；`accept.sh` 汇总并在结尾列出，**存在任何未验证项默认判验收不通过**；已知环境下可设 `AARS_ALLOW_UNVERIFIED=1` 放行，放行时仍逐项列出。当前三个来源：锁屏时“吊栏成为 key 窗口”降级、锁屏或无法取得 key 时“单击打开卡片”、“窗口最小化后再次打开应恢复”（本环境最小化不生效）。
 - 实跑（本环境屏幕锁定、最小化不生效）：不加开关连续 3 次，其余 16 步全部通过，仅因未验证项判不通过（每次列出 1–3 项）；加开关 1 次通过并列出 3 项。
 - e2e 其他写入途径检查：剪贴板用命名私有剪贴板、废纸篓用内存实现、数据根强制在临时目录、快捷键只注册测试组合；`正式包不含 e2e` 与“冒烟”步骤仍以正式 bundle id 启动正式二进制（不跑 e2e 场景），属于既有行为，未改。
+
+## 9. 任务单 14：单击卡片打开吊栏当前显示的全部文件（v1.2；分支 `rust/t14-open-visible`，基于 `49ec191`）
+
+- 实现要点：核心新增 `ShelfStripLayout::visible_range(total, viewport, offset)`（按卡片中点落在可视区内算可见下标区间，与折叠计数同一规则）与门面 `Assistant::open_file_without_access`（打开但不记访问，`open_file` 复用它再记访问）。外壳 `Shelf::visible_card_names` 用核心区间给出“单击那一刻”的可见卡片；`CardAction::Open`（只来自卡片单击）改走 `editor::open_clicked_with_visible`：按卡片顺序逐个打开，未开的以“不选中”方式追加到标签组末尾（`add_tab(select=false)`，不记访问），已开的原位不动；点中的文件走正常打开（记一次访问），最后选中、置前、成为 key。某个文件失败只提示该文件（沿用 `dialogs::show_error`）；点中的失败时其余照常开并重新展开吊栏。⌃⌥Return、“＋”、截图导入、剪贴板历史快捷键仍走原 `open_file`/`present` 单文件路径。
+- 对规格默认约定的取舍：全部采用规格默认（已开的不重排；只有点中的记访问；失败逐个隔离）。补充一个实现细节：组内没有别的窗口时首个追加的窗口必须显示、系统会让它成为 key，为避免它被记访问，给“不选中”追加的标签登记 1 秒静默期，期内成为 key 不记访问（`Editors::quiet`）；之后用户主动切到它仍按原规则记访问。
+- 测试：核心 `shelf_policy::visible_range_excludes_cards_folded_at_either_side`、`visible_range_uses_the_card_midpoint_for_partially_scrolled_cards`，`documents::打开但不记访问返回内容且不改变顺序与访问时间`、`打开但不记访问同样校验编码与文件名`。e2e 场景“单击卡片打开吊栏全部可见文件”（`e2e/single_click.rs::run_visible`）：9 张卡、吊栏有折叠，本进程内合成按下/抬起 NSEvent 经 `NSApplication sendEvent:` 单击；① 冷启动：断言真实 NSWindow 标签组成员恰为可见卡片、顺序一致、选中点中项、折叠的 f1 未开、`.access-history.json` 只有点中文件变化；② 预先开着一个：不重复、原位第一、其余追加；③ 含非 UTF-8 文件：点中其余时失败项一条提示、其余照开、失败项访问不变，点中失败项时其余照开；④ 回归：打开最近、“＋”各只开 1 个。既有场景“打开编辑拖出移出”里单击卡片的断言按新规则改为“只补开其余可见文件、不重复”。
+- 先红证据：只加 e2e 场景、未实现时：`AgentAssistantRS e2e: FAIL: 单击卡片打开吊栏全部可见文件: 单击 f6.md 后应打开全部可见卡片 ["f3.md", "f4.md", "f5.md", "f6.md", "f7.md", "f8.md", "f9.md"]，实际窗口数 1`；核心测试先因 `visible_range`、`open_file_without_access` 不存在而编译失败。变异检验：去掉静默期判断后 e2e 失败于 `只有点中的 f6.md 应记访问，实际变化 ["f3.md", "f6.md"]`。
+- 未验证项：本环境屏幕锁定时，场景内“点中文件成为 key 窗口”降级为 `AARS-E2E-UNVERIFIED`（标签组成员、顺序、选中项、访问记录断言均照常执行，合成点击在锁屏下仍能投递到应用内窗口）；静默期用补发 `NSWindowDidBecomeKeyNotification` 验证，真实 key 切换在解锁环境才完整；既有“单击打开卡片”场景锁屏时仍整体未验证。真实鼠标经窗口服务器点击、标签栏真实渲染需主人实机确认。

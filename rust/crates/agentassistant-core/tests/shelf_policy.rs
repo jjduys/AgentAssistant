@@ -182,3 +182,26 @@ fn auto_scroll_moves_toward_the_pointer_side_in_steps_and_clamps() {
         100.0
     );
 }
+
+#[test]
+fn visible_range_excludes_cards_folded_at_either_side() {
+    // 9 张卡、可视宽度 7 张（条宽 = width(7)）：贴右（最新端）时显示第 2..9 张，更早的 2 张折叠。
+    let viewport = L::width(7);
+    let offset = L::newest_offset(9, viewport);
+    assert_eq!(L::visible_range(9, viewport, offset), 2..9);
+    // 滚到最左：显示第 0..7 张，更新的 2 张折叠。
+    assert_eq!(L::visible_range(9, viewport, 0.0), 0..7);
+    // 总数不超过可视数时全部可见；没有卡片为空。
+    let all = L::width(3);
+    assert_eq!(L::visible_range(3, all, 0.0), 0..3);
+    assert_eq!(L::visible_range(0, all, 0.0), 0..0);
+}
+
+#[test]
+fn visible_range_uses_the_card_midpoint_for_partially_scrolled_cards() {
+    let viewport = L::width(3);
+    // 卡片 i 的中点 = card_x(i) + 56；滚动 80 点：卡 0 中点 64 ≥ 80 否 → 折叠；卡 1 中点 200 在内。
+    let range = L::visible_range(9, viewport, 80.0);
+    assert_eq!(range.start, 1);
+    assert!(range.end - range.start <= 3);
+}

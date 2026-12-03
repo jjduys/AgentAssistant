@@ -216,3 +216,39 @@ fn 访问记录让文件成为最新() {
     a.touch_file("a.txt").unwrap();
     assert_eq!(shelf_names(&a).last().unwrap(), "a.txt");
 }
+
+#[test]
+fn 打开但不记访问返回内容且不改变顺序与访问时间() {
+    let f = Fixture::new();
+    f.write("a.md", "# a");
+    f.write("b.md", "# b");
+    let mut a = f.open();
+    a.touch_file("a.md").unwrap();
+    f.clock.advance(Duration::from_secs(1));
+    a.touch_file("b.md").unwrap();
+    let before = fs::read_to_string(f.root.files_dir().join(".access-history.json")).unwrap();
+    f.clock.advance(Duration::from_secs(1));
+
+    let target = a.open_file_without_access("a.md").unwrap();
+
+    assert_eq!(target.name(), "a.md");
+    assert!(matches!(target, OpenTarget::Text { ref text, .. } if text == "# a"));
+    assert_eq!(shelf_names(&a), vec!["a.md", "b.md"], "顺序不变");
+    let after = fs::read_to_string(f.root.files_dir().join(".access-history.json")).unwrap();
+    assert_eq!(before, after, "访问记录不变");
+}
+
+#[test]
+fn 打开但不记访问同样校验编码与文件名() {
+    let f = Fixture::new();
+    f.write("bad.txt", [0x80u8, 0x81, 0x82]);
+    f.write("p.png", [1u8]);
+    let mut a = f.open();
+
+    assert!(a.open_file_without_access("bad.txt").is_err());
+    assert!(a.open_file_without_access("../x").is_err());
+    assert!(matches!(
+        a.open_file_without_access("p.png").unwrap(),
+        OpenTarget::Image { .. }
+    ));
+}

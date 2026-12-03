@@ -615,16 +615,24 @@ fn drag_source_and_hover(e: &E2e) -> E2eResult {
         "移开后 × 应隐藏"
     );
 
-    // 点击卡片 = 打开（已有窗口则复用，并收起吊栏）
+    // 点击卡片 = 打开吊栏当前显示的全部卡片（任务单 14）：已有窗口的不重复，并收起吊栏
     let windows = e.app(|app| app.editors.window_count());
+    let to_open = e.app(|app| {
+        app.shelf
+            .visible_card_names()
+            .iter()
+            .filter(|n| !app.editors.has_window(n))
+            .count()
+    });
     with_card(e, "note.txt", |c| c.click());
     ensure!(
         e.wait_until(1.0, |app| !app.shelf.is_visible()),
         "点击卡片后吊栏应收起"
     );
     ensure!(
-        e.app(|app| app.editors.window_count()) == windows,
-        "点击已打开文件的卡片不应新建窗口"
+        e.wait_until(1.0, |app| app.editors.window_count() == windows + to_open),
+        "点击已打开文件的卡片只应补开其余可见文件（{to_open} 个），不应重复开窗口，实际 {} 个",
+        e.app(|app| app.editors.window_count())
     );
     Ok(())
 }

@@ -23,6 +23,7 @@ use objc2_foundation::{NSPoint, NSProcessInfo};
 use super::open_edit::settle_inactive;
 use super::{ensure, E2e, E2eResult};
 use crate::app::actions;
+use crate::dialogs;
 use crate::trigger;
 
 /// 1×1 透明 PNG（能被 NSImage 解码）。
@@ -82,29 +83,7 @@ enum Focus {
 /// 经触发角真实展开吊栏，按 `focus` 布置 key 窗口，对 `name` 的卡片在 `spot` 处单击一次，
 /// 断言该文档在编辑标签组中打开且是选中的标签。
 fn single_click_opens(e: &E2e, name: &str, spot: Spot, focus: Focus) -> E2eResult {
-    let (center, corner) = e.app(|app| {
-        let f = NSScreen::mainScreen(app.mtm).map(|s| s.frame()).unwrap();
-        (
-            Point {
-                x: f.origin.x + f.size.width / 2.0,
-                y: f.origin.y + f.size.height / 2.0,
-            },
-            Point {
-                x: f.origin.x + 5.0,
-                y: f.origin.y + f.size.height - 5.0,
-            },
-        )
-    });
-    e.app(|app| app.assistant.set_trigger_corner(TriggerCorner::TopLeft));
-    e.app(|app| app.shelf.hide());
-    park(e, center, false);
-    park(e, corner, false);
-    ensure!(
-        e.app(|app| app.shelf.is_visible()),
-        "进入触发角后吊栏应展开"
-    );
-    // 让展开后的布局、key 状态与跟踪区稳定下来（与真人移到卡片上所需的时间相当）。
-    e.spin(0.3);
+    expand_shelf(e)?;
 
     let (panel, view) = e
         .app(|app| {
@@ -176,6 +155,34 @@ fn single_click_opens(e: &E2e, name: &str, spot: Spot, focus: Focus) -> E2eResul
     Ok(())
 }
 
+/// 经触发角真实展开吊栏并等布局稳定（与真人移到触发角、再移到卡片上所需的时间相当）。
+fn expand_shelf(e: &E2e) -> E2eResult {
+    let (center, corner) = e.app(|app| {
+        let f = NSScreen::mainScreen(app.mtm).map(|s| s.frame()).unwrap();
+        (
+            Point {
+                x: f.origin.x + f.size.width / 2.0,
+                y: f.origin.y + f.size.height / 2.0,
+            },
+            Point {
+                x: f.origin.x + 5.0,
+                y: f.origin.y + f.size.height - 5.0,
+            },
+        )
+    });
+    e.app(|app| app.assistant.set_trigger_corner(TriggerCorner::TopLeft));
+    e.app(|app| app.shelf.hide());
+    park(e, center, false);
+    park(e, corner, false);
+    ensure!(
+        e.app(|app| app.shelf.is_visible()),
+        "进入触发角后吊栏应展开"
+    );
+    // 让展开后的布局、key 状态与跟踪区稳定下来（与真人移到卡片上所需的时间相当）。
+    e.spin(0.3);
+    Ok(())
+}
+
 /// 投递一次单击：按下与抬起两个合成 NSEvent 依次放进本应用事件队列，
 /// 由 [`E2e::spin`] 取出并经 `NSApplication sendEvent:` 分发（视图在 mouseDown 里若进入跟踪循环，
 /// 会自己从队列取到抬起事件，与真实点击一致）。
@@ -231,4 +238,378 @@ fn cleanup(e: &E2e) {
     e.resume_clock();
     let _ = e.clear_files();
     settle_inactive(e);
+}
+
+// ───────────── 任务单 14：单击卡片打开吊栏当前显示的全部文件（用户故事 81–84）─────────────
+
+/// 本场景用到的全部文件名（清理用）。
+const VISIBLE_FILES: [&str; 10] = [
+    "f1.md", "f2.md", "f3.md", "f4.md", "f5.md", "f6.md", "f7.md", "f8.md", "f9.md", "bad.txt",
+];
+
+/// 场景入口：单击一张卡片，吊栏当前可见的全部卡片按卡片顺序作为标签打开，点中的被选中，
+/// 只有点中的记访问；失败隔离；其他打开入口（⌃⌥Return、“＋”）仍只开单个。
+/// 点击与单击场景相同：本进程内合成按下、抬起事件，经 `NSApplication sendEvent:` 分发。
+/// 屏幕锁定时只有“点中文件成为 key”一项降级为未验证，其余断言照常执行。
+pub fn run_visible(e: &mut E2e) -> E2eResult {
+    let result = visible_scenarios(e);
+    close_all(e);
+    e.app(actions::hide_shelf);
+    e.resume_clock();
+    let _ = e.clear_files();
+    settle_inactive(e);
+    result
+}
+
+fn visible_scenarios(e: &mut E2e) -> E2eResult {
+    let locked = e.screen_locked();
+    let all = |extra: &[&str]| -> Vec<String> { extra.iter().map(|s| s.to_string()).collect() };
+    let nine = all(&[
+        "f1.md", "f2.md", "f3.md", "f4.md", "f5.md", "f6.md", "f7.md", "f8.md", "f9.md",
+    ]);
+
+    // ① 冷启动（没有已开窗口）：单击中间一张。
+    prepare(e, &nine)?;
+    expand_shelf(e)?;
+    let visible = e.app(|app| app.shelf.visible_card_titles());
+    ensure!(
+        visible.len() >= 3 && visible.len() < nine.len(),
+        "测试前提：吊栏应有折叠卡片且可见 ≥3 张，实际可见 {visible:?}"
+    );
+    ensure!(
+        !visible.contains(&"f1.md".to_string()),
+        "最旧的卡片应折叠在左侧，实际可见 {visible:?}"
+    );
+    let target = visible[visible.len() / 2].clone();
+    let before = access_stamps(e);
+    click_card(e, &target)?;
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.window_count() >= visible.len()),
+        "单击 {target} 后应打开全部可见卡片 {visible:?}，实际窗口数 {}",
+        e.app(|app| app.editors.window_count())
+    );
+    // 随之打开的首个标签（组里最先建的窗口）必须显示，系统会让它成为 key：
+    // 屏幕锁定时 key 通知不会真的发出，这里补发同一条通知，走窗口代理记访问的完整路径。
+    if let Some(first) = e.app(|app| app.editors.window(&visible[0])) {
+        post_became_key(&first);
+    }
+    e.spin(0.5);
+    ensure!(
+        tab_names(e, &nine) == visible,
+        "标签组成员与顺序应等于可见卡片 {visible:?}，实际 {:?}",
+        tab_names(e, &nine)
+    );
+    ensure!(
+        selected_name(e, &nine).as_deref() == Some(target.as_str()),
+        "选中的标签应是点中的 {target}，实际 {:?}",
+        selected_name(e, &nine)
+    );
+    ensure!(
+        !e.app(|app| app.editors.has_window("f1.md")),
+        "折叠的卡片 f1.md 不应被打开"
+    );
+    let after = access_stamps(e);
+    ensure!(
+        changed(&before, &after) == vec![target.clone()],
+        "只有点中的 {target} 应记访问，实际变化 {:?}",
+        changed(&before, &after)
+    );
+    if locked {
+        e.unverified(
+            "批量打开：点中文件成为 key 窗口",
+            "屏幕已锁定，窗口无法成为 key",
+        );
+    } else {
+        let window = e.app(|app| app.editors.window(&target)).unwrap();
+        ensure!(window.isKeyWindow(), "点中的 {target} 应成为 key 窗口");
+    }
+
+    // ② 已有一个文件开着：不重复、保持原位。
+    close_all(e);
+    prepare(e, &nine)?;
+    expand_shelf(e)?;
+    let first_visible = e.app(|app| app.shelf.visible_card_titles());
+    let pre = first_visible[1].clone();
+    e.app(|app| crate::editor::open_file(app, &pre));
+    ensure!(
+        e.wait_until(1.5, |app| app.editors.has_window(&pre)),
+        "预先打开 {pre} 失败"
+    );
+    e.advance_clock(1.0);
+    e.app(crate::editor::refresh_shelf);
+    expand_shelf(e)?;
+    let visible = e.app(|app| app.shelf.visible_card_titles());
+    ensure!(visible.contains(&pre), "{pre} 应仍可见，实际 {visible:?}");
+    let target = visible
+        .iter()
+        .find(|n| **n != pre)
+        .cloned()
+        .ok_or("应有未打开的可见卡片")?;
+    let mut expected = vec![pre.clone()];
+    expected.extend(visible.iter().filter(|n| **n != pre).cloned());
+    let before = access_stamps(e);
+    click_card(e, &target)?;
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.window_count() >= visible.len()),
+        "单击 {target} 后窗口数应为 {}，实际 {}",
+        visible.len(),
+        e.app(|app| app.editors.window_count())
+    );
+    e.spin(0.5);
+    ensure!(
+        e.app(|app| app.editors.window_count()) == visible.len(),
+        "已开着的 {pre} 不应重复开标签"
+    );
+    ensure!(
+        tab_names(e, &nine) == expected,
+        "已开着的 {pre} 应保持第一位，其余按卡片顺序追加，期望 {expected:?}，实际 {:?}",
+        tab_names(e, &nine)
+    );
+    ensure!(
+        selected_name(e, &nine).as_deref() == Some(target.as_str()),
+        "选中的标签应是点中的 {target}，实际 {:?}",
+        selected_name(e, &nine)
+    );
+    let after = access_stamps(e);
+    ensure!(
+        changed(&before, &after) == vec![target.clone()],
+        "只有点中的 {target} 应记访问（{pre} 已开着也不变），实际变化 {:?}",
+        changed(&before, &after)
+    );
+
+    // ③ 失败隔离：可见卡片里有一个非 UTF-8 文本。
+    close_all(e);
+    let mut with_bad = all(&[
+        "f1.md", "f2.md", "f3.md", "f4.md", "f5.md", "f6.md", "f7.md",
+    ]);
+    with_bad.push("bad.txt".into());
+    with_bad.push("f8.md".into());
+    prepare(e, &with_bad)?;
+    expand_shelf(e)?;
+    let visible = e.app(|app| app.shelf.visible_card_titles());
+    ensure!(
+        visible.contains(&"bad.txt".to_string()) && visible.len() >= 3,
+        "测试前提：bad.txt 应可见，实际 {visible:?}"
+    );
+    let good: Vec<String> = visible
+        .iter()
+        .filter(|n| *n != "bad.txt")
+        .cloned()
+        .collect();
+    let target = good.last().cloned().unwrap();
+    let _ = dialogs::take_recorded();
+    let before = access_stamps(e);
+    click_card(e, &target)?;
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.window_count() >= good.len()),
+        "bad.txt 打开失败不应影响其余：期望 {good:?}，实际窗口数 {}",
+        e.app(|app| app.editors.window_count())
+    );
+    e.spin(0.5);
+    ensure!(
+        tab_names(e, &with_bad) == good,
+        "标签应为 {good:?}，实际 {:?}",
+        tab_names(e, &with_bad)
+    );
+    ensure!(
+        selected_name(e, &with_bad).as_deref() == Some(target.as_str()),
+        "选中的标签应是点中的 {target}"
+    );
+    let errors = dialogs::take_recorded();
+    ensure!(
+        errors.len() == 1 && errors[0].contains("UTF-8"),
+        "bad.txt 应有且仅有一条失败提示，实际 {errors:?}"
+    );
+    let after = access_stamps(e);
+    ensure!(
+        changed(&before, &after) == vec![target.clone()],
+        "失败项不记访问，只有 {target} 变化，实际 {:?}",
+        changed(&before, &after)
+    );
+    // 点中的文件失败：其余仍打开。
+    close_all(e);
+    expand_shelf(e)?;
+    let visible = e.app(|app| app.shelf.visible_card_titles());
+    let good: Vec<String> = visible
+        .iter()
+        .filter(|n| *n != "bad.txt")
+        .cloned()
+        .collect();
+    let _ = dialogs::take_recorded();
+    click_card(e, "bad.txt")?;
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.window_count() >= good.len()),
+        "点中的 bad.txt 失败时其余应照常打开：期望 {good:?}，实际窗口数 {}",
+        e.app(|app| app.editors.window_count())
+    );
+    e.spin(0.5);
+    ensure!(
+        tab_names(e, &with_bad) == good,
+        "标签应为 {good:?}，实际 {:?}",
+        tab_names(e, &with_bad)
+    );
+    ensure!(
+        dialogs::take_recorded().len() == 1,
+        "点中的 bad.txt 失败应有一条提示"
+    );
+
+    // ④ 回归：⌃⌥Return（打开最近）与“＋”新建仍只开单个文件。
+    close_all(e);
+    prepare(e, &nine)?;
+    e.app(crate::editor::open_latest);
+    e.spin(0.5);
+    ensure!(
+        e.app(|app| app.editors.window_count()) == 1,
+        "打开最近文件只应开 1 个窗口，实际 {}",
+        e.app(|app| app.editors.window_count())
+    );
+    crate::editor::push_card_action(crate::editor::CardAction::NewTab);
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.window_count() == 2),
+        "“＋”新建只应再开 1 个窗口，实际 {}",
+        e.app(|app| app.editors.window_count())
+    );
+    Ok(())
+}
+
+/// 清空并重建文件，按给定顺序依次记访问（间隔 1 秒，受控时钟），使卡片顺序左旧右新即给定顺序；
+/// 文件 `bad.txt` 写入非法 UTF-8，其余写 Markdown 文本。刷新吊栏数据。
+fn prepare(e: &E2e, names: &[String]) -> E2eResult {
+    e.app(actions::hide_shelf);
+    e.clear_files()?;
+    e.freeze_clock();
+    for name in names {
+        if name == "bad.txt" {
+            std::fs::write(e.root().files_dir().join(name), [0x80u8, 0x81, 0x82])
+                .map_err(|err| format!("写入 {name} 失败：{err}"))?;
+        } else {
+            e.seed_file(name, &format!("# {name}\n正文"))?;
+        }
+    }
+    for name in names {
+        e.app(|app| app.assistant.touch_file(name))
+            .map_err(|err| format!("记访问 {name} 失败：{err}"))?;
+        e.advance_clock(1.0);
+    }
+    e.app(crate::editor::refresh_shelf);
+    settle_inactive(e);
+    Ok(())
+}
+
+/// 单击展开中的吊栏上名为 `name` 的卡片中部一次。
+fn click_card(e: &E2e, name: &str) -> E2eResult {
+    let (panel, view) = e
+        .app(|app| {
+            let card = app.shelf.cards().iter().find(|c| c.title() == name)?;
+            let view: Retained<NSView> = card.view().into();
+            Some((view.window()?, view))
+        })
+        .ok_or(format!("吊栏上应有 {name} 的卡片"))?;
+    let bounds = view.bounds();
+    let local = NSPoint::new(bounds.size.width / 2.0, bounds.size.height / 2.0 + 6.0);
+    let in_window = view.convertPoint_toView(local, None);
+    let on_screen = panel.convertPointToScreen(in_window);
+    park(
+        e,
+        Point {
+            x: on_screen.x,
+            y: on_screen.y,
+        },
+        false,
+    );
+    click_once(e, &panel, in_window);
+    Ok(())
+}
+
+/// 与 `name` 所在编辑标签组的成员（按标签顺序）对应的文件名；没有编辑窗口为空。
+fn tab_names(e: &E2e, known: &[String]) -> Vec<String> {
+    e.app(|app| {
+        let Some(any) = known.iter().find_map(|n| app.editors.window(n)) else {
+            return Vec::new();
+        };
+        let members: Vec<Retained<NSWindow>> = match any.tabbedWindows() {
+            Some(list) => list.iter().collect(),
+            None => vec![any],
+        };
+        members
+            .iter()
+            .filter_map(|w| {
+                known
+                    .iter()
+                    .find(|n| {
+                        app.editors
+                            .window(n)
+                            .is_some_and(|x| std::ptr::eq(&*x, &**w))
+                    })
+                    .cloned()
+            })
+            .collect()
+    })
+}
+
+/// 编辑标签组里选中的标签对应的文件名。
+fn selected_name(e: &E2e, known: &[String]) -> Option<String> {
+    e.app(|app| {
+        let any = known.iter().find_map(|n| app.editors.window(n))?;
+        let selected = any.tabGroup()?.selectedWindow()?;
+        known
+            .iter()
+            .find(|n| {
+                app.editors
+                    .window(n)
+                    .is_some_and(|x| std::ptr::eq(&*x, &*selected))
+            })
+            .cloned()
+    })
+}
+
+/// 读 `.access-history.json`：文件名 → 访问时间的原文。
+fn access_stamps(e: &E2e) -> std::collections::BTreeMap<String, String> {
+    let text = std::fs::read_to_string(e.root().files_dir().join(".access-history.json"))
+        .unwrap_or_default();
+    text.trim()
+        .trim_start_matches('{')
+        .trim_end_matches('}')
+        .split(',')
+        .filter_map(|pair| {
+            let (name, value) = pair.split_once("\":")?;
+            Some((
+                name.trim().trim_matches('"').to_string(),
+                value.trim().to_string(),
+            ))
+        })
+        .collect()
+}
+
+/// 前后两次快照里值有变化（含新增）的文件名，按名称排序。
+fn changed(
+    before: &std::collections::BTreeMap<String, String>,
+    after: &std::collections::BTreeMap<String, String>,
+) -> Vec<String> {
+    after
+        .iter()
+        .filter(|(k, v)| before.get(*k) != Some(v))
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
+/// 关闭本场景打开的全部编辑窗口。
+fn close_all(e: &E2e) {
+    let mut names: Vec<&str> = VISIBLE_FILES.to_vec();
+    names.push("未命名.md");
+    for name in names {
+        let _ = close_window(e, name);
+    }
+    e.spin(0.3);
+}
+
+/// 发出系统在窗口成为 key 时会发的通知（经窗口代理走完整条“窗口成为前台”路径）。
+fn post_became_key(window: &NSWindow) {
+    // SAFETY: 常量字符串由 AppKit 导出。
+    let name = unsafe { objc2_app_kit::NSWindowDidBecomeKeyNotification };
+    let object: &objc2::runtime::AnyObject = window;
+    unsafe {
+        objc2_foundation::NSNotificationCenter::defaultCenter()
+            .postNotificationName_object(name, Some(object));
+    }
 }

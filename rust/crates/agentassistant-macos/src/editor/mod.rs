@@ -32,6 +32,8 @@ use window::{Built, EditorDelegate};
 pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(350);
 /// 无改动窗口检查磁盘变化的间隔。
 const RELOAD_INTERVAL: Duration = Duration::from_millis(500);
+/// 随单击卡片追加的标签的静默期：窗口在此期间被动成为 key（首个窗口必须显示）不记访问。
+const QUIET_PERIOD: Duration = Duration::from_secs(1);
 /// 关闭被保存失败拦下时的提示。
 const CLOSE_BLOCKED: &str = "文件尚未保存，窗口将保留。请检查存储目录和可用空间，然后重试。";
 /// 移出前保存失败的提示。
@@ -150,9 +152,16 @@ pub struct Editors {
     /// 已关闭、等下个周期再释放的窗口（不在窗口自己的回调里销毁它）。
     closing: Vec<EditorWindow>,
     last_reload: Option<Instant>,
+    /// 以“不选中”方式追加的标签：到期时刻前，它成为 key 不记访问（任务单 14，用户故事 83）。
+    quiet: HashMap<String, Instant>,
 }
 
 impl Editors {
+    /// 该文件的窗口是否仍在“静默期”（随单击卡片一并打开、尚未被用户主动选中）。
+    fn is_quiet(&self, name: &str) -> bool {
+        self.quiet.get(name).is_some_and(|t| Instant::now() < *t)
+    }
+
     /// 该文件是否已有窗口。
     pub fn has_window(&self, name: &str) -> bool {
         self.windows.contains_key(name)
@@ -314,7 +323,15 @@ fn present(app: &mut App, target: OpenTarget) {
         bring_to_front(&window);
         return;
     }
-    let built = match &target {
+    add_tab(app, &target, true);
+}
+
+/// 建窗口并合入标签组、登记到窗口表。输入：已打开的目标；`select` 为真时选中并置前，
+/// 为假时只追加标签（不选中、不成为 key；组内没有别的窗口时它自成一组，只能显示）。
+/// 不选中的窗口登记“静默期”，其间成为 key 不记访问（见 [`Editors::is_quiet`]）。
+fn add_tab(app: &mut App, target: &OpenTarget, select: bool) {
+    let name = target.name().to_string();
+    let built = match target {
         OpenTarget::Text { name, path, text } => {
             window::build_text(app.mtm, name, path, text, "已载入 · UTF-8")
         }
@@ -322,8 +339,15 @@ fn present(app: &mut App, target: OpenTarget) {
     };
     let entry = EditorWindow::from_built(built);
     let first = app.editors.windows.is_empty();
+    if !select {
+        app.editors
+            .quiet
+            .insert(name.clone(), Instant::now() + QUIET_PERIOD);
+    }
     join_tab_group(app, &entry.window);
-    bring_to_front(&entry.window);
+    if select || first {
+        bring_to_front(&entry.window);
+    }
     ensure_tab_bar_visible(&entry.window);
     if first {
         // 标签栏占用内容区高度，补回去让首个窗口的内容区仍是 1000×720。
@@ -333,6 +357,46 @@ fn present(app: &mut App, target: OpenTarget) {
             .setContentSize(objc2_foundation::NSSize::new(w, h));
     }
     app.editors.windows.insert(name, entry);
+}
+
+/// 单击卡片：把吊栏当前显示的全部卡片按卡片顺序作为标签打开（任务单 14）。
+/// 未开的依次追加到标签组末尾（不记访问、不选中）；已开的保持原位；点中的文件走正常打开
+/// （记一次访问），最后选中并置前、成为 key。逐个打开，失败只提示该文件，不影响其余。
+/// 输入：点中的托管文件名。
+fn open_clicked_with_visible(app: &mut App, clicked: &str) {
+    let mut names = app.shelf.visible_card_names();
+    if !names.iter().any(|n| n == clicked) {
+        // 卡片条在单击后又被刷新时，至少保证点中的文件被打开。
+        names = vec![clicked.to_string()];
+    }
+    let was_open = app.editors.has_window(clicked);
+    for name in &names {
+        if app.editors.has_window(name) {
+            continue;
+        }
+        let is_clicked = name == clicked;
+        let opened = if is_clicked {
+            app.assistant.open_file(name)
+        } else {
+            app.assistant.open_file_without_access(name)
+        };
+        match opened {
+            Ok(target) => add_tab(app, &target, false),
+            Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
+        }
+    }
+    if !app.editors.has_window(clicked) {
+        // 点中的文件打开失败：其余照常已开，重新展开吊栏（与单个打开失败一致）。
+        actions::show_shelf(app);
+    } else if was_open {
+        reuse_window(app, clicked);
+    } else {
+        app.shelf.hide();
+        activate_app(app.mtm);
+        if let Some(window) = app.editors.window(clicked) {
+            bring_to_front(&window);
+        }
+    }
 }
 
 /// 点击 ×：把文件移到废纸篓。正在编辑的文件先保存，保存失败则提示并不移出；
@@ -398,10 +462,10 @@ pub(crate) fn on_should_close(name: &str, window: &NSWindow) -> bool {
     }
 }
 
-/// 窗口成为前台：记录访问。
+/// 窗口成为前台：记录访问（随单击卡片追加、仍在静默期的标签除外）。
 pub(crate) fn on_became_key(name: &str) {
     with_app(|app| {
-        if app.editors.has_window(name) {
+        if app.editors.has_window(name) && !app.editors.is_quiet(name) {
             if let Err(error) = app.assistant.touch_file(name) {
                 eprintln!("访问记录保存失败：{error}");
             }
@@ -446,7 +510,7 @@ pub fn tick(app: &mut App) {
 
     for action in take_card_actions() {
         match action {
-            CardAction::Open(name) => open_file(app, &name),
+            CardAction::Open(name) => open_clicked_with_visible(app, &name),
             CardAction::Remove(name) => remove_file(app, &name),
             CardAction::NewTab => new_tab_requested(app),
             CardAction::DragAccepted(name) => {

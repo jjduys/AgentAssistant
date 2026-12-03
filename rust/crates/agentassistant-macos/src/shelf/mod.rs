@@ -390,6 +390,15 @@ impl Shelf {
         &self.cards
     }
 
+    /// 单击那一刻吊栏上显示的卡片文件名（不含折叠在两侧的），左到右：
+    /// 由核心的卡片条布局按当前滚动位置计算可见下标区间。吊栏收起时也按最后一次布局计算。
+    pub fn visible_card_names(&self) -> Vec<String> {
+        let bounds = self.scroll.contentView().bounds();
+        let range =
+            ShelfStripLayout::visible_range(self.cards.len(), bounds.size.width, bounds.origin.x);
+        self.cards[range].iter().map(Card::title).collect()
+    }
+
     /// 卡片中点落在可视区内的卡片标题（即“可见”的卡片），左到右。
     pub fn visible_card_titles(&self) -> Vec<String> {
         let bounds = self.scroll.contentView().bounds();

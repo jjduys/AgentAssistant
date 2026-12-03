@@ -206,6 +206,17 @@ impl ShelfStripLayout {
         Self::INSET + index as f64 * Self::PITCH
     }
 
+    /// 当前可见（不含折叠在两侧）的卡片下标区间，左旧右新。
+    /// 输入：卡片总数、可视区宽度、可视区左边界在卡片条内的滚动位置。
+    /// 输出：卡片中点落在 `[offset, offset + viewport]` 内的连续下标区间（与折叠计数同一规则）；没有卡片为空区间。
+    pub fn visible_range(total: usize, viewport: f64, offset: f64) -> std::ops::Range<usize> {
+        let mid = |i: usize| Self::card_x(i) + Self::CARD_WIDTH / 2.0;
+        let visible = |i: &usize| (offset..=offset + viewport).contains(&mid(*i));
+        let start = (0..total).find(visible).unwrap_or(total);
+        let end = (start..total).find(|i| !visible(i)).unwrap_or(total);
+        start..end
+    }
+
     /// 展开时的初始滚动位置：贴住最右侧，让最新文件可见。
     pub fn newest_offset(total: usize, viewport: f64) -> f64 {
         (Self::width(total) - viewport).max(0.0)

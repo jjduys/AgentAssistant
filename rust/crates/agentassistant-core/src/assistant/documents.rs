@@ -56,6 +56,15 @@ impl Assistant {
     /// 输入：文件名。输出：文本（含全文）或图片（路径）目标；
     /// 编码不支持时返回“文件不是 UTF-8 或带 BOM 的 UTF-16 文本。请转换编码后导入。”且不记录访问。
     pub fn open_file(&mut self, name: &str) -> CoreResult<OpenTarget> {
+        let target = self.open_file_without_access(name)?;
+        let now = self.ports.clock.now();
+        self.store.record_access(target.name(), now)?;
+        Ok(target)
+    }
+
+    /// 打开托管文件但不记录访问（单击卡片时随之打开的其余可见文件用，访问时间与吊栏顺序保持不变）。
+    /// 输入与输出、校验和失败文案同 [`Assistant::open_file`]。
+    pub fn open_file_without_access(&mut self, name: &str) -> CoreResult<OpenTarget> {
         let name = Self::checked_name(name)?;
         let path = self.store.path_of(name);
         let is_image = crate::store::IMAGE_EXTENSIONS.contains(
@@ -64,7 +73,7 @@ impl Assistant {
                 .map_or(String::new(), |(_, e)| e.to_lowercase())
                 .as_str(),
         );
-        let target = if is_image {
+        Ok(if is_image {
             if !path.is_file() {
                 return Err(CoreError::user(format!("找不到文件：{name}")));
             }
@@ -78,10 +87,7 @@ impl Assistant {
                 text: self.store.read_text(name)?,
                 path,
             }
-        };
-        let now = self.ports.clock.now();
-        self.store.record_access(name, now)?;
-        Ok(target)
+        })
     }
 
     /// 打开最近访问的文件（不受 3 天窗口限制）。
