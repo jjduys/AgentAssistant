@@ -249,17 +249,29 @@ fn new_tab_requested(app: &mut App) {
     }
 }
 
-/// 把新窗口合入已有编辑窗口的标签组（没有已开窗口则它自成一组），并保证标签栏可见。
+/// 把新窗口合入已有编辑窗口的标签组（没有已开窗口则它自成一组），固定追加在该组末尾。
+/// 目标组：当前 key 窗口所在的编辑标签组；key 窗口不是编辑窗口时，取窗口表里按文件名排序最小的
+/// 编辑窗口所在组（确定性，不依赖 HashMap 遍历顺序）。锚点取该组 `NSWindowTabGroup.windows` 的最后一个。
 fn join_tab_group(app: &App, window: &NSWindow) {
-    let anchor = app
-        .editors
-        .windows
-        .values()
-        .map(|w| &w.window)
-        .find(|w| !std::ptr::eq(&***w, window));
-    if let Some(anchor) = anchor {
-        anchor.addTabbedWindow_ordered(window, NSWindowOrderingMode::Above);
-    }
+    let others = || {
+        app.editors
+            .windows
+            .iter()
+            .filter(|(_, w)| !std::ptr::eq(&*w.window, window))
+    };
+    let key = NSApplication::sharedApplication(app.mtm).keyWindow();
+    let seed = key
+        .as_ref()
+        .and_then(|k| others().find(|(_, w)| std::ptr::eq(&*w.window, &**k)))
+        .or_else(|| others().min_by_key(|(name, _)| name.as_str()))
+        .map(|(_, w)| w.window.clone());
+    let Some(seed) = seed else { return };
+    let last = seed
+        .tabGroup()
+        .and_then(|g| g.windows().lastObject())
+        .unwrap_or(seed);
+    // 以组内最后一个窗口为锚点，插在它之后即追加到末尾。
+    last.addTabbedWindow_ordered(window, NSWindowOrderingMode::Above);
 }
 
 /// 标签栏始终可见：只有一个标签时系统默认隐藏，需要主动切换一次。

@@ -37,6 +37,7 @@ fn scenarios(e: &mut E2e) -> E2eResult {
     open_image_preview(e)?;
     tabs_share_one_window_group(e)?;
     plus_creates_markdown_note(e)?;
+    new_tabs_append_in_open_order(e)?;
     same_file_single_window(e)?;
     edit_saves_to_disk(e)?;
     hot_reload_when_clean(e)?;
@@ -124,7 +125,8 @@ pub fn settle_inactive(e: &E2e) {
 fn cleanup(e: &E2e) {
     let names: Vec<String> = e.app(|app| {
         [
-            "note.txt", "p.png", "edit.txt", "gbk.txt", "late.txt", "tab2.txt",
+            "note.txt", "p.png", "edit.txt", "gbk.txt", "late.txt", "tab2.txt", "ord1.txt",
+            "ord2.txt", "ord3.txt", "ord4.txt", "ord5.txt",
         ]
         .iter()
         .filter(|n| app.editors.has_window(n))
@@ -243,6 +245,40 @@ fn tabs_of(window: &objc2_app_kit::NSWindow) -> Vec<objc2::rc::Retained<objc2_ap
         .tabbedWindows()
         .map(|a| a.to_vec())
         .unwrap_or_else(|| vec![window.retain()])
+}
+
+/// 标签组里各标签的标题，按标签栏从左到右。
+fn tab_titles(window: &objc2_app_kit::NSWindow) -> Vec<String> {
+    tabs_of(window)
+        .iter()
+        .map(|t| t.title().to_string())
+        .collect()
+}
+
+/// 复审3-3：新打开的标签固定追加在标签组末尾，顺序与打开顺序一致（不依赖 HashMap 遍历顺序）。
+/// 连续打开 5 个文档（多文档提高“随机锚点”暴露顺序错误的概率），再断言整组顺序。
+fn new_tabs_append_in_open_order(e: &E2e) -> E2eResult {
+    let note = e
+        .app(|app| app.editors.window("note.txt"))
+        .ok_or("应有 note.txt 窗口")?;
+    let mut expected = tab_titles(&note);
+    for i in 1..=5 {
+        let name = format!("ord{i}.txt");
+        seed(e, &name, b"order", -5)?;
+        e.app(|app| editor::open_file(app, &name));
+        wait_window(e, &name)?;
+        e.spin(0.05);
+        expected.push(name);
+    }
+    let actual = tab_titles(&note);
+    ensure!(
+        actual == expected,
+        "标签顺序应与打开顺序一致 {expected:?}，实际 {actual:?}"
+    );
+    for i in 1..=5 {
+        close_window(e, &format!("ord{i}.txt"))?;
+    }
+    Ok(())
 }
 
 /// 任务单 12：文本、图片、另一文本都进同一标签组；再次打开已开的文档只切标签。
@@ -369,6 +405,11 @@ fn plus_creates_markdown_note(e: &E2e) -> E2eResult {
         ensure!(
             tabs_of(&win).iter().any(|t| std::ptr::eq(&**t, &*note)),
             "新标签应与原标签同组"
+        );
+        ensure!(
+            tab_titles(&win).last().map(String::as_str) == Some(expect),
+            "“＋”新建的 {expect} 应在标签组末尾，实际 {:?}",
+            tab_titles(&win)
         );
         ensure!(
             e.wait_until(1.5, |_| selected(&win).as_deref() == Some(expect)),
