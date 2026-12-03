@@ -10,6 +10,7 @@ use crate::app::actions;
 use crate::dialogs;
 use crate::editor;
 use crate::hotkeys::HotkeyRole;
+use objc2::Message;
 
 /// 1×1 透明 PNG（能被 NSImage 解码）。
 const TINY_PNG: [u8; 70] = [
@@ -34,6 +35,7 @@ fn scenarios(e: &mut E2e) -> E2eResult {
     empty_store_opens_shelf(e)?;
     open_latest_text_and_restore(e)?;
     open_image_preview(e)?;
+    tabs_share_one_window_group(e)?;
     same_file_single_window(e)?;
     edit_saves_to_disk(e)?;
     hot_reload_when_clean(e)?;
@@ -120,11 +122,13 @@ pub fn settle_inactive(e: &E2e) {
 
 fn cleanup(e: &E2e) {
     let names: Vec<String> = e.app(|app| {
-        ["note.txt", "p.png", "edit.txt", "gbk.txt", "late.txt"]
-            .iter()
-            .filter(|n| app.editors.has_window(n))
-            .map(|n| n.to_string())
-            .collect()
+        [
+            "note.txt", "p.png", "edit.txt", "gbk.txt", "late.txt", "tab2.txt",
+        ]
+        .iter()
+        .filter(|n| app.editors.has_window(n))
+        .map(|n| n.to_string())
+        .collect()
     });
     // 恢复可能被改成只读的存储目录
     let _ = std::fs::set_permissions(e.root().files_dir(), std::fs::Permissions::from_mode(0o755));
@@ -166,10 +170,10 @@ fn open_latest_text_and_restore(e: &E2e) -> E2eResult {
         "窗口应载入文件全文"
     );
     let window = e.app(|app| app.editors.window("note.txt")).unwrap();
-    let min = window.minSize();
+    let min = window.contentMinSize();
     ensure!(
         min.width == 620.0 && min.height == 420.0,
-        "最小尺寸应为 620×420，实际 {}×{}",
+        "最小内容尺寸应为 620×420（标签栏显示时 frame 最小尺寸会增加标签栏高度），实际 {}×{}",
         min.width,
         min.height
     );
@@ -185,6 +189,14 @@ fn open_latest_text_and_restore(e: &E2e) -> E2eResult {
         "窗口标题应为文件名"
     );
     ensure!(!e.app(|app| app.shelf.is_visible()), "打开文件后吊栏应收起");
+
+    // 只有一个标签时标签栏也应可见（任务单 12）
+    let tab_bar = window.tabGroup().map(|g| g.isTabBarVisible());
+    if !e.wait_until(1.5, |_| {
+        window.tabGroup().is_some_and(|g| g.isTabBarVisible())
+    }) {
+        return Err(format!("只有一个标签时标签栏应可见，实际 {tab_bar:?}"));
+    }
 
     // 最小化依赖窗口服务器动画；无法完成时（例如无登录会话的环境）跳过“被最小化”的前提，
     // 仍断言再次打开不新建窗口。
@@ -222,6 +234,80 @@ fn open_image_preview(e: &E2e) -> E2eResult {
     ensure!(
         e.app(|app| app.editors.text_of("p.png")).is_none(),
         "图片窗口不应是文本编辑窗口"
+    );
+    Ok(())
+}
+
+/// 窗口所在标签组里全部标签窗口（含自己），按标签顺序。
+fn tabs_of(window: &objc2_app_kit::NSWindow) -> Vec<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    window
+        .tabbedWindows()
+        .map(|a| a.to_vec())
+        .unwrap_or_else(|| vec![window.retain()])
+}
+
+/// 任务单 12：文本、图片、另一文本都进同一标签组；再次打开已开的文档只切标签。
+fn tabs_share_one_window_group(e: &E2e) -> E2eResult {
+    seed(e, "tab2.txt", b"tab two", -5)?;
+    e.app(|app| editor::open_file(app, "tab2.txt"));
+    wait_window(e, "tab2.txt")?;
+    let w = |n: &str| e.app(|app| app.editors.window(n)).unwrap();
+    let (note, png, tab2) = (w("note.txt"), w("p.png"), w("tab2.txt"));
+    let tabs = tabs_of(&tab2);
+    ensure!(
+        tabs.len() == 3,
+        "三份文档应在同一标签组，实际 {} 个标签",
+        tabs.len()
+    );
+    for win in [&note, &png, &tab2] {
+        ensure!(
+            tabs.iter().any(|t| std::ptr::eq(&**t, &**win)),
+            "标签组应含 {}",
+            win.title()
+        );
+    }
+    let selected = |win: &objc2_app_kit::NSWindow| {
+        win.tabGroup()
+            .and_then(|g| g.selectedWindow())
+            .map(|s| s.title().to_string())
+    };
+    ensure!(
+        e.wait_until(1.5, |_| selected(&tab2).as_deref() == Some("tab2.txt")),
+        "选中标签应是最后打开的 tab2.txt，实际 {:?}",
+        selected(&tab2)
+    );
+    ensure!(
+        tab2.tabGroup().is_some_and(|g| g.isTabBarVisible()),
+        "多个标签时标签栏应可见"
+    );
+    // 再次打开第一个：数量不变、选中切到它
+    e.app(|app| editor::open_file(app, "note.txt"));
+    ensure!(
+        e.wait_until(1.5, |_| selected(&note).as_deref() == Some("note.txt")),
+        "再次打开应切到 note.txt 的标签，实际 {:?}",
+        selected(&note)
+    );
+    ensure!(tabs_of(&note).len() == 3, "再次打开不应新增标签");
+    ensure!(
+        e.app(|app| app.editors.window_count()) == 3,
+        "窗口表数量应不变"
+    );
+    // “＋”入口：响应链上应有原生“新建标签”动作（任务单 13 接入）
+    let responds = note.delegate().is_some_and(|d| {
+        use objc2::runtime::NSObjectProtocol;
+        d.respondsToSelector(objc2::sel!(newWindowForTab:))
+    });
+    ensure!(
+        responds,
+        "窗口代理应响应 newWindowForTab:，标签栏才会显示“＋”"
+    );
+    // 关闭一个标签：只关视图，文件与吊栏仍在
+    close_window(e, "tab2.txt")?;
+    ensure!(tabs_of(&note).len() == 2, "关闭后标签组应剩 2 个");
+    ensure!(
+        e.root().files_dir().join("tab2.txt").exists()
+            && shelf_names(e).contains(&"tab2.txt".to_string()),
+        "关闭标签不应删除文件或移出吊栏"
     );
     Ok(())
 }
