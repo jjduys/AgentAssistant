@@ -80,16 +80,31 @@
 | M3 退出/关闭保护被绕过 | `165a37d` | e2e `menus::busy_borrow_terminate`、`busy_borrow_close`：在 `with_app` 占用期间调用委托的 `applicationShouldTerminate` 与 `windowShouldClose`；借用释放后重检（保存失败取消并提示，可写则放行并已保存） | “App 被占用时不应直接允许退出”“App 被占用时关闭窗口不应直接放行” | 延后答复 `replyToApplicationShouldTerminate` 的真实退出未自动化（e2e 用 `retry_pending_terminate` 观测结论，避免真的退出）；右键“退出”动作内触发的延后路径只经同一函数覆盖 |
 | M4 e2e 入口与 testing 替身进正式包 | `7513ffc` | `scripts/check-release-no-e2e.sh`（accept 步骤“正式包不含 e2e”）：正式二进制带 `--e2e --data-dir <隔离目录>` 启动，断言不进入 e2e、仍常驻、哨兵文件仍在，且 `strings` 里无 `--e2e`/e2e 文案/testing 替身类型名 | 对修复前的正式二进制运行：“哨兵文件被删除：sentinel.txt” | e2e 另加 `--data-dir` 必须在系统临时目录之下的保护；正式构建里为 e2e 专用观测接口整体 `allow(dead_code)`（带 feature 的 clippy 仍查死代码） |
 
+## 3.3 N1 修复记录（右键菜单“退出”卡死；分支 `rust/n1-quit-fix`，基于 `2c5d25e`）
+
+测试数字更新：`cargo test` 仍为 180 通过 / 0 失败 / 1 忽略（缺陷在外壳，核心无新增用例）；e2e 场景仍为 14 个，“菜单、关于、退出保护”场景内新增 1 个子检查 `menus::menu_quit_protection`；验收脚本新增 1 步“e2e：经右键菜单真实退出”，共 14 步。修复后 `zsh rust/scripts/accept.sh` 连续 3 次以退出码 0 通过（每次 14 步全部通过，e2e PASS，经菜单真实退出用时 0.5–0.6 秒）。
+
+| 项 | 内容 |
+|---|---|
+| 根因 | `app/actions.rs` 的 `quit` 由事件泵 tick 在 `with_app` 借用内执行（`app/runloop.rs:43` → `menu.rs:219`），检查通过后就地调用 `terminate:`。委托 `terminate_reply`（`add_files.rs:294`）借不到 App，答复 `TerminateLater`；`terminate:` 随即在模态运行循环里同步等待 `replyToApplicationShouldTerminate`，借用永不释放。tick 定时器此时正处在自己的回调里，不会再次触发，于是 `run_deferred` 与延后重检都不执行，应用卡死。实测证据：在修复前的代码里临时给 tick 与 `terminate_reply` 加探针输出（已撤回），触发菜单退出后只出现 1 次 tick（即执行退出的那次）和 1 次 `terminate_reply busy=true`，此后约 19 秒内 tick 一次也没有触发，直到看门狗结束进程 |
+| 提交 | `86b975e` |
+| 修复 | `quit` 检查通过后用 `app::defer` 登记 `terminate:`：tick 释放借用后的 `run_deferred` 里再请求退出，委托借到 App 按退出保护重检并当场答复 `TerminateNow` |
+| 测试 | ① 子进程测试 `scripts/e2e-quit.sh`（accept 步骤“e2e：经右键菜单真实退出”）+ e2e 模式 `--e2e-quit`（`e2e/quit.rs`）：隔离数据根由脚本 `mktemp` 创建并删除；进程内打开编辑窗口留下未保存改动，对右键菜单“退出 AgentAssistant”的原生 NSMenuItem 调用 `performActionForItemAtIndex:`（与用户点选相同：muda target-action → 菜单事件 → tick 执行 `actions::quit`）；外层脚本判定退出码 0、总耗时 ≤ 15 秒、出现“触发”与 `NSApplicationWillTerminateNotification` 两行标记、无 FAIL、未保存改动已落盘。进程内只触发不下结论：触发后 10 秒仍在运行打印 FAIL 并以 1 退出，卡死时由 20 秒看门狗以 1 退出。② e2e `menus::menu_quit_protection`：经同一真实菜单项退出时，睡眠切换中静默取消、保存失败提示“有文件保存失败，已取消退出。”并保留窗口；误放行会让进程真实退出、整套 e2e 打印不出 PASS |
+| 修复前失败证据 | 对修复前代码运行 `scripts/e2e-quit.sh`：`e2e-quit: 触发右键菜单项“退出 AgentAssistant”` 之后 `AgentAssistantRS e2e: FAIL: 超时（20 秒）`，`退出码 1，用时 20.4 秒`，脚本报“进程应由 AppKit 真实退出（退出码 0），实际退出码 1”“应在 15 秒内退出，实际 20.4 秒”“AppKit 没有发出‘将要退出’通知”。修复后同一脚本：`退出码 0，用时 1.0 秒` |
+| M3 保护保持 | 委托 `terminate_reply` 与编辑窗口 `on_should_close` 未改动：系统从外部发起退出且借不到 App 时仍答复 `TerminateLater` 并延后重检，关闭编辑窗口的保护不变；现有 `menus::busy_borrow_terminate`、`busy_borrow_close` 原样通过。变异验证：撤回 M3 退出改动（占用时直接 `TerminateNow`）后整套 e2e 失败于“App 被占用时不应直接允许退出”。保存失败取消退出在委托路径（`quit_protection_save_failure`、`busy_borrow_terminate`）与菜单路径（`menu_quit_protection`）都有断言 |
+| N2 结论 | 修复后消除，且原描述的“每 0.1 秒提示音”在 N1 卡死状态下并不会发生：上面的探针显示卡死期间 tick 不再触发，`run_deferred` 不执行，延后的 `performClose` 根本没有被重试（是卡死，不是反复拦截）。修复后能让 App 长时间被占用的路径已不存在：模态（关于、导入面板、命名框、错误提示）经 `dialogs::defer/modal_flow` 在借用之外运行，`terminate:` 也已移到借用之外；全仓 `runModal` 只出现在这些借用外的模态任务里。延后 `performClose` 只在借用释放后执行一次，此时按正常保护逻辑判定，只有保存失败才拦下（与未占用时一致）。未做实机听音验证 |
+| 未覆盖点 | 未用真实鼠标点选菜单项（不合成系统级事件），以 `performActionForItemAtIndex:` 代替，从 NSMenu 往下的路径与真实点选相同；⌘Q（主菜单 `PredefinedMenuItem::quit`，不经借用）与 Dock/关机发起的退出未自动化；若以后出现“在 `with_app` 借用内运行嵌套运行循环、期间系统发起退出”的路径，委托的 `TerminateLater` 同样依赖 tick 重检，而 tick 若正是嵌套循环的外层回调就不会再触发，需要另行处理 |
+
 ## 4. 未覆盖项（e2e/cargo test 无法自动化，列入 [docs/manual-checklist.md](docs/manual-checklist.md)）
 
-真实键鼠（左右键点图标、触发角悬停、外部点击、Esc、真实按键 ⌃⌥Space/⌃⌥Return/⌃⌥V）、真实 ⌘V 与拖放、导入面板、“用此应用打开”、拖到访达、真实废纸篓、窗口最小化与恢复（e2e 本环境降级为发同一通知）、主菜单快捷键在真实前台应用下的生效、真实模态“关于”窗口与 Finder 打开存储目录、真实截图与屏幕录制权限下的工具栏检测、真实管理员授权切换永不睡眠与睡眠唤醒同步、多屏与全屏、与 Swift 版并行运行的快捷键冲突、真实退出（进程终止）。
+真实键鼠（左右键点图标、触发角悬停、外部点击、Esc、真实按键 ⌃⌥Space/⌃⌥Return/⌃⌥V）、真实 ⌘V 与拖放、导入面板、“用此应用打开”、拖到访达、真实废纸篓、窗口最小化与恢复（e2e 本环境降级为发同一通知）、主菜单快捷键在真实前台应用下的生效、真实模态“关于”窗口与 Finder 打开存储目录、真实截图与屏幕录制权限下的工具栏检测、真实管理员授权切换永不睡眠与睡眠唤醒同步、多屏与全屏、与 Swift 版并行运行的快捷键冲突、⌘Q 与 Dock/关机发起的真实退出（经右键菜单项动作的真实退出已由 `scripts/e2e-quit.sh` 自动化，见 3.3）。
 
 ## 5. 残留风险
 
 1. **解锁环境下的完整 key 窗口断言未在本次实跑**：本次验收全程锁屏，“吊栏成为 key 窗口”走降级分支（只断言 `canBecomeKeyWindow`）。解锁后的完整断言需主人解锁后跑一次 `accept.sh` 确认（清单第 62 项）。风险：若解锁环境下该断言仍会间歇失败，说明吊栏 `makeKeyWindow` 在非激活状态下确有时序问题，会影响真实 ⌘V、Esc。
 2. **e2e 里窗口最小化与成为 key 走降级路径**（发同一条通知，见“吊栏卡片”“打开编辑拖出移出”场景日志）：真实最小化恢复与真实 key 状态只能人工验证。
 3. **模态期间事件泵**：已修复（见审查修复记录第 3 条）；真实模态框的 tick 由 e2e“模态期间事件泵”断言，导入面板与新建命名框走同一路径但未单独自动化。
-4. **退出保护的委托重入放行**：右键“退出”路径依赖“先检查、后请求退出、委托在重入时放行”的约定；若以后有人在动作里新增会让 `check_quit` 与退出之间改变状态的逻辑，需同步调整。
+4. **退出请求必须在借用之外发出**：右键“退出”先检查、再经 `app::defer` 在借用释放后请求退出，委托再按退出保护重检（见 3.3）。以后新增会请求退出的动作，不能在 `with_app` 借用内直接调用 `terminate:`，否则会重现 N1 卡死。
 5. **muda 0.22 的主菜单**：predefined 项（撤销/剪切/复制/粘贴/全选）沿响应链发标准选择子；吊栏 `DropCanvas` 的 ⌘V 依赖“窗口视图层级先于主菜单处理按键”的 AppKit 行为，e2e 不能合成真实按键验证（清单第 24、11 项）。
 6. **e2e 依赖测试快捷键 F17/F18/F19 + ⌃⌥⌘ 未被占用，且不能并行跑多个实例**；本机若有其他应用占用会导致“测试快捷键应注册成功”失败。
 7. **未实现的原版功能**（编辑器三种视图、截图全局按键监听）见第 3 节，属规格范围外。
