@@ -95,6 +95,37 @@
 | N2 结论 | 修复后消除，且原描述的“每 0.1 秒提示音”在 N1 卡死状态下并不会发生：上面的探针显示卡死期间 tick 不再触发，`run_deferred` 不执行，延后的 `performClose` 根本没有被重试（是卡死，不是反复拦截）。修复后能让 App 长时间被占用的路径已不存在：模态（关于、导入面板、命名框、错误提示）经 `dialogs::defer/modal_flow` 在借用之外运行，`terminate:` 也已移到借用之外；全仓 `runModal` 只出现在这些借用外的模态任务里。延后 `performClose` 只在借用释放后执行一次，此时按正常保护逻辑判定，只有保存失败才拦下（与未占用时一致）。未做实机听音验证 |
 | 未覆盖点 | 未用真实鼠标点选菜单项（不合成系统级事件），以 `performActionForItemAtIndex:` 代替，从 NSMenu 往下的路径与真实点选相同；⌘Q（主菜单 `PredefinedMenuItem::quit`，不经借用）与 Dock/关机发起的退出未自动化；若以后出现“在 `with_app` 借用内运行嵌套运行循环、期间系统发起退出”的路径，委托的 `TerminateLater` 同样依赖 tick 重检，而 tick 若正是嵌套循环的外层回调就不会再触发，需要另行处理 |
 
+## 3.4 设置窗口无法保存快捷键（真机缺陷；分支 `rust/hotkey-probe-fix`，基于 `f8ccc16`）
+
+现象（主人真机）：设置窗口把“打开最近访问文件”录成 ⌥A 后保存，提示“快捷键被系统或其他应用占用，请更换组合键。”，任何快捷键改动都保存不了。
+
+测试数字更新：`cargo test` 仍为 180 通过 / 0 失败 / 1 忽略（缺陷在外壳，核心无新增用例）；e2e 场景由 14 增至 15（新增“设置保存经真实试注册”）；验收步骤仍为 14 步（新场景在“e2e”一步里运行），单次 e2e 约 27–28 秒。修复后 `zsh rust/scripts/accept.sh` 连续 3 次以退出码 0 通过（每次 14 步全部通过，e2e PASS）。
+
+| 项 | 内容 |
+|---|---|
+| 根因 | 保存时核心 `apply_settings` 对三个快捷键逐个调用 `HotkeyProbe::can_register`（`agentassistant-core/src/assistant/settings.rs:42`）。正式实现 `GlobalHotkeyProbe` 每次调用都 `GlobalHotKeyManager::new()`（修复前 `agentassistant-macos/src/ports/hotkey_probe.rs:17`），而应用启动时 `Hotkeys::new` 已建了常驻管理器（修复前 `hotkeys.rs:230`）。global-hotkey 0.10.0 在 macOS 上每个管理器都向应用事件目标 `InstallEventHandler` 同一个处理函数（`global-hotkey-0.10.0/src/platform_impl/macos/mod.rs:59`），同一进程第二次创建失败，库把它包成 `last_os_error()`（同文件 `:69`，显示为 `No such process (os error 3)`，错误码并非真实原因）。`new()` 失败时试注册返回 false，于是任何组合都判为“被占用”。单元测试与 e2e 都用 `FakeHotkeyProbe`，真实实现从未被执行 |
+| 复核方式 | ① 独立复现：最小程序先建管理器 A，再 `new()` 得到 `OsError(Os { code: 3 … })`；用 A 注册/注销测试组合成功；A 释放后再 `new()` 成功。② 跨进程：进程甲注册 ⌃⌥⌘F16 期间，进程乙注册同组合得到 `AlreadyRegistered`，甲退出后乙成功（global-hotkey 以 `kEventHotKeyExclusive` 注册）。③ 下面的 e2e 在修复前代码上失败，提示与真机完全相同 |
+| 提交 | `ffbae4a` |
+| 修复 | `hotkeys::shared_manager()`：进程唯一的管理器（`OnceLock`，首次在主线程创建，进程结束前不释放）；常驻注册 `Hotkeys` 与试注册 `GlobalHotkeyProbe` 共用它。设置窗口打开期间常驻快捷键已 `suspend`，试注册不会把自己判为冲突；关闭或保存后 `reload_hotkeys` 按设置重新注册（未改动） |
+| 测试 | e2e 场景“设置保存经真实试注册”（`e2e/hotkey_probe.rs` 的 `hotkey_probe::run`）：e2e 的试注册换成 `E2eHotkeyProbe`——只对测试专用组合 ⌃⌥⌘F13/F14/F15/F16 走真实 `GlobalHotkeyProbe`，其余组合视为可注册（绝不真实注册 ⌃⌥Space、⌃⌥Return、⌃⌥V、⌥A）。① 常驻管理器已注册 ⌃⌥⌘F17–F19 的情况下打开设置窗口（断言常驻快捷键已暂停），经设置窗口保存按钮保存 ⌃⌥⌘F13/F14/F15：断言保存成功、窗口关闭、设置生效、常驻快捷键恢复。② 占用判定：启动占用者子进程（本程序 `--e2e-hold-hotkey`，自己的管理器独占 ⌃⌥⌘F16，20 秒自限）后，断言 `GlobalHotkeyProbe.can_register(⌃⌥⌘F16)` 为 false、经保存按钮保存被拒且提示占用、设置不变；占用者退出后同一组合保存成功（证明拒绝来自占用者）。③ 恢复默认设置收尾 |
+| 修复前失败证据 | 只加测试、未改实现时运行 e2e：`AgentAssistantRS e2e: FAIL: 设置保存经真实试注册: 未被占用的组合应保存成功并关闭窗口，提示：快捷键被系统或其他应用占用，请更换组合键。` 修复后该场景 `ok`，整套 `PASS` |
+| 未覆盖点 | 真实组合（⌥A、⌃⌥Space 等）在主人机器上的保存只能实机确认；不带独占标志注册的其他应用（如部分旧应用）不会让试注册失败，此时保存成功但按键可能被对方截走（未与 Swift 原版的判定方式比对）；`cargo test` 层没有真实试注册用例（global-hotkey 要求在主线程创建管理器，cargo 测试线程不是主线程），由 e2e 覆盖 |
+
+### 正式实现从未或只部分被测试执行的系统接口与适配（清单，本轮不补测）
+
+| 端口 / 适配 | 正式实现位置 | 测试用的替身 | 未被执行的风险 | 建议的补测方式 |
+|---|---|---|---|---|
+| `HotkeyProbe` | `agentassistant-macos/src/ports/hotkey_probe.rs` `GlobalHotkeyProbe` | 核心 `testing::FakeHotkeyProbe`；e2e `E2eHotkeyProbe` | 本轮已补到测试组合；真实组合与非独占注册者未验证 | 实机保存 ⌥A、⌃⌥⇧V 等；与 Swift 版同时运行时保存同一组合应被拒 |
+| `CommandRunner` | `ports/command.rs` `ProcessCommands`（pmset / osascript） | 核心 `ScriptedCommands`、`MemoryPmset`；e2e `e2e_power()`（`MemoryPmset`） | 进程启动、参数拼接、输出编码与退出码、osascript 授权框取消时的返回值从未真实执行，“永不睡眠”切换可能在真机全部失败 | cargo 集成测试只跑无副作用命令（`/usr/bin/pmset -g` 只读、不存在的程序、非零退出码），断言 `CommandOutput`；写入与授权路径只能人工 |
+| `Trash` | `ports/trash.rs` `FinderTrash` | `MemoryTrash` | 只有 `#[ignore]` 手动测试，自动验收从不执行 | 保留手动测试；发版前手动 `cargo test -p agentassistant-macos -- --ignored` |
+| `ScreenshotEnvironment` | `ports/screenshot_env.rs` `SystemScreenshotEnv::system()` | 核心 `MemoryScreenshotEnv`；e2e 用 `isolated(dir)` | `system()` 分支（读 `com.apple.screencapture` 偏好、默认目录回落、“截图到剪贴板”判定、通用剪贴板 changeCount/快照）从未执行；冒烟只构造不触发 | 把偏好读取改为可传入偏好域，用临时域测解析与回落；剪贴板快照改为可传入剪贴板，用命名剪贴板测 |
+| `ImageProbe` | `ports/image.rs` `AppKitImages` | 核心 `FakeImages` | e2e 用真实实现，截图场景只经过“可解码”分支；“不可解码”分支未执行 | e2e 截图场景加一个非图片字节的 `.png`，断言不导入 |
+| `Clock` | `ports/clock.rs` `LocalClock` | `FakeClock`；e2e `ControlledClock` 包着 `LocalClock` | `now`/`utc_offset_secs` 经 e2e 委托执行；夏令时切换等边界未测 | 低优先；必要时对 `utc_offset_secs` 做固定时刻的单元测试 |
+| 全局快捷键键码映射 | `hotkeys.rs` `code_for_key_code` / `hotkey_for` | e2e 只注册 F13–F19 | 字母、数字、Return、Space 等映射从未经真实注册或对照，错一个就是“快捷键不可用” | cargo 单元测试对照 Carbon `kVK_*` 常量逐项断言（纯函数，不需主线程） |
+| 通用剪贴板轮询 / ⌘V | `clipboard_monitor.rs`（`poll_general`）、`add_files.rs` `paste_action` | e2e 关闭轮询、用命名剪贴板 | 真实通用剪贴板的读取与 changeCount 节奏未执行 | 人工清单（不碰主人剪贴板是硬约束） |
+| 系统截图事件 | `screenshot_source.rs`（截图工具通知、CGWindowList 工具栏检测） | e2e `system_screenshot_events=false` | 通知名、窗口名匹配、屏幕录制权限缺失时的降级未执行 | 人工清单；可把窗口列表匹配抽成纯函数用录制样本测 |
+| 模态对话框 | `dialogs.rs`（导入面板、新建命名框） | e2e `interactive=false` 记录文案（错误框真实弹过一次） | 导入面板、命名框的真实模态未执行 | 人工清单 |
+
 ## 4. 未覆盖项（e2e/cargo test 无法自动化，列入 [docs/manual-checklist.md](docs/manual-checklist.md)）
 
 真实键鼠（左右键点图标、触发角悬停、外部点击、Esc、真实按键 ⌃⌥Space/⌃⌥Return/⌃⌥V）、真实 ⌘V 与拖放、导入面板、“用此应用打开”、拖到访达、真实废纸篓、窗口最小化与恢复（e2e 本环境降级为发同一通知）、主菜单快捷键在真实前台应用下的生效、真实模态“关于”窗口与 Finder 打开存储目录、真实截图与屏幕录制权限下的工具栏检测、真实管理员授权切换永不睡眠与睡眠唤醒同步、多屏与全屏、与 Swift 版并行运行的快捷键冲突、⌘Q 与 Dock/关机发起的真实退出（经右键菜单项动作的真实退出已由 `scripts/e2e-quit.sh` 自动化，见 3.3）。
@@ -106,7 +137,7 @@
 3. **模态期间事件泵**：已修复（见审查修复记录第 3 条）；真实模态框的 tick 由 e2e“模态期间事件泵”断言，导入面板与新建命名框走同一路径但未单独自动化。
 4. **退出请求必须在借用之外发出**：右键“退出”先检查、再经 `app::defer` 在借用释放后请求退出，委托再按退出保护重检（见 3.3）。以后新增会请求退出的动作，不能在 `with_app` 借用内直接调用 `terminate:`，否则会重现 N1 卡死。
 5. **muda 0.22 的主菜单**：predefined 项（撤销/剪切/复制/粘贴/全选）沿响应链发标准选择子；吊栏 `DropCanvas` 的 ⌘V 依赖“窗口视图层级先于主菜单处理按键”的 AppKit 行为，e2e 不能合成真实按键验证（清单第 24、11 项）。
-6. **e2e 依赖测试快捷键 F17/F18/F19 + ⌃⌥⌘ 未被占用，且不能并行跑多个实例**；本机若有其他应用占用会导致“测试快捷键应注册成功”失败。
+6. **e2e 依赖测试快捷键 F13–F19 + ⌃⌥⌘ 未被占用（F17–F19 常驻注册，F13–F16 用于真实试注册），且不能并行跑多个实例**；本机若有其他应用占用会导致“测试快捷键应注册成功”失败。
 7. **未实现的原版功能**（编辑器三种视图、截图全局按键监听）见第 3 节，属规格范围外。
 8. **跨平台只到 `cargo check`**：Windows/Linux 目标只保证核心可编译，未运行测试。
 9. **ad-hoc 签名**：未做 Developer ID 签名与公证，首次运行可能需要在“隐私与安全性”里放行；每次重新构建后，已授予的权限（如屏幕录制）可能需要重新授权。
