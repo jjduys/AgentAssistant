@@ -19,7 +19,9 @@ use agentassistant_core::assistant::OpenTarget;
 use agentassistant_core::Assistant;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, Message};
-use objc2_app_kit::{NSApplication, NSColor, NSImageView, NSTextField, NSTextView, NSWindow};
+use objc2_app_kit::{
+    NSApplication, NSColor, NSImageView, NSTextField, NSTextView, NSWindow, NSWindowOrderingMode,
+};
 use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle, NSString};
 
 use crate::app::{actions, with_app, App};
@@ -46,6 +48,8 @@ pub enum CardAction {
     Remove(String),
     /// 卡片被拖出且被其他应用接收：记录访问。
     DragAccepted(String),
+    /// 标签栏“＋”（原生新建标签）：任务单 13 接入。
+    NewTab,
 }
 
 thread_local! {
@@ -232,6 +236,29 @@ pub fn open_file(app: &mut App, name: &str) {
     }
 }
 
+/// 标签栏“＋”被点：任务单 13 在这里新建 Markdown 笔记并在新标签打开。现在不做任何事。
+fn new_tab_requested(_app: &mut App) {}
+
+/// 把新窗口合入已有编辑窗口的标签组（没有已开窗口则它自成一组），并保证标签栏可见。
+fn join_tab_group(app: &App, window: &NSWindow) {
+    let anchor = app
+        .editors
+        .windows
+        .values()
+        .map(|w| &w.window)
+        .find(|w| !std::ptr::eq(&***w, window));
+    if let Some(anchor) = anchor {
+        anchor.addTabbedWindow_ordered(window, NSWindowOrderingMode::Above);
+    }
+}
+
+/// 标签栏始终可见：只有一个标签时系统默认隐藏，需要主动切换一次。
+fn ensure_tab_bar_visible(window: &NSWindow) {
+    if window.tabGroup().is_some_and(|g| !g.isTabBarVisible()) {
+        window.toggleTabBar(None);
+    }
+}
+
 /// 打开最近文件（⌃⌥Return）：没有文件时展开吊栏。
 pub fn open_latest(app: &mut App) {
     match app.assistant.open_latest_file() {
@@ -272,7 +299,17 @@ fn present(app: &mut App, target: OpenTarget) {
         OpenTarget::Image { name, path } => window::build_image(app.mtm, name, path),
     };
     let entry = EditorWindow::from_built(built);
+    let first = app.editors.windows.is_empty();
+    join_tab_group(app, &entry.window);
     bring_to_front(&entry.window);
+    ensure_tab_bar_visible(&entry.window);
+    if first {
+        // 标签栏占用内容区高度，补回去让首个窗口的内容区仍是 1000×720。
+        let (w, h) = window::INITIAL_SIZE;
+        entry
+            .window
+            .setContentSize(objc2_foundation::NSSize::new(w, h));
+    }
     app.editors.windows.insert(name, entry);
 }
 
@@ -383,6 +420,7 @@ pub fn tick(app: &mut App) {
         match action {
             CardAction::Open(name) => open_file(app, &name),
             CardAction::Remove(name) => remove_file(app, &name),
+            CardAction::NewTab => new_tab_requested(app),
             CardAction::DragAccepted(name) => {
                 if let Err(error) = app.assistant.touch_file(&name) {
                     eprintln!("访问记录保存失败：{error}");

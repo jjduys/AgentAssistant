@@ -141,3 +141,10 @@
 7. **未实现的原版功能**（编辑器三种视图、截图全局按键监听）见第 3 节，属规格范围外。
 8. **跨平台只到 `cargo check`**：Windows/Linux 目标只保证核心可编译，未运行测试。
 9. **ad-hoc 签名**：未做 Developer ID 签名与公证，首次运行可能需要在“隐私与安全性”里放行；每次重新构建后，已授予的权限（如屏幕录制）可能需要重新授权。
+
+## 6. 任务单 12：编辑器原生标签页（v1.1）
+
+- 实现要点：每个文档仍是一个 NSWindow，统一 `tabbingIdentifier=local.agentassistant.rs.editor`、`tabbingMode=Preferred`；新窗口经 `addTabbedWindow:ordered:` 合入已有编辑窗口的标签组并 `makeKeyAndOrderFront` 选中；标签栏始终可见（单标签时对 `tabGroup.isTabBarVisible==false` 的窗口调一次 `toggleTabBar:`，并把首窗内容区补回 1000×720）；同一文件再次打开只切到它的标签（原复用路径）。关闭标签走原窗口保护（强制保存、失败阻止）。窗口代理实现 `newWindowForTab:`（标签栏“＋”）入队 `CardAction::NewTab`，现为空实现，任务单 13 接入 `editor::new_tab_requested`。
+- 断言口径变化：最小尺寸改断言 `contentMinSize`（标签栏显示后 frame 最小高度会增加标签栏高度，420 变 456），保护强度不变。
+- e2e：`打开编辑拖出移出` 场景新增 `tabs_share_one_window_group`（文本、图片、另一文本 → `tabbedWindows` 为 3、选中为最后者；再开第一个 → 数量不变、选中切换；窗口代理响应 `newWindowForTab:`；关闭一个标签后文件与吊栏卡片仍在）与单标签标签栏可见断言（`open_latest_text_and_restore`）。原有的复用、保存、热重载、关闭保护、移出保护断言在标签模式下全部保持。
+- 未验证：标签栏上“＋”按钮的真实渲染与真实点击（只断言响应链上有 `newWindowForTab:`）；真实鼠标拖动标签、把标签拖出成新窗口；锁屏/无激活环境下的真实 key 切换（沿用降级通知）。

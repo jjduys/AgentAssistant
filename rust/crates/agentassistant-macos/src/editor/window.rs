@@ -2,12 +2,12 @@
 //! 业务流程（防抖保存、复用、移出）在上一级 `mod.rs`；这里只做界面对象。
 
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSFont, NSFontWeightRegular, NSImage,
     NSImageScaling, NSImageView, NSTextDelegate, NSTextField, NSTextView, NSTextViewDelegate,
-    NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowTabbingMode,
 };
 use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, NSString, NSURL};
 
@@ -15,6 +15,8 @@ use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, NSString, NSURL}
 pub const INITIAL_SIZE: (f64, f64) = (1000.0, 720.0);
 /// 窗口最小内容尺寸（点）。
 pub const MIN_SIZE: (f64, f64) = (620.0, 420.0);
+/// 编辑窗口的标签组标识。
+pub const TABBING_ID: &str = "local.agentassistant.rs.editor";
 /// 底部状态行高度。
 const STATUS_HEIGHT: f64 = 22.0;
 
@@ -44,6 +46,13 @@ define_class!(
         #[unsafe(method(windowDidBecomeKey:))]
         fn window_did_become_key(&self, _notification: &NSNotification) {
             super::on_became_key(&self.ivars().name);
+        }
+
+        /// 标签栏“＋”（原生“新建标签”）经响应链送到窗口代理；这里只入队，由事件泵处理。
+        /// 任务单 13 在 `super::new_tab_requested` 里接上“新建 Markdown 笔记并在新标签打开”。
+        #[unsafe(method(newWindowForTab:))]
+        fn new_window_for_tab(&self, _sender: Option<&AnyObject>) {
+            super::push_card_action(super::CardAction::NewTab);
         }
 
         #[unsafe(method(windowWillClose:))]
@@ -93,7 +102,10 @@ fn make_window(mtm: MainThreadMarker, name: &str, path: &std::path::Path) -> Ret
     // SAFETY: 窗口由 Retained 持有，关闭时不应被 AppKit 额外释放。
     unsafe { window.setReleasedWhenClosed(false) };
     window.setTitle(&NSString::from_str(name));
-    window.setMinSize(NSSize::new(MIN_SIZE.0, MIN_SIZE.1));
+    // 原生窗口标签：同一标识的编辑窗口合入同一标签组，偏好以标签打开。
+    window.setTabbingIdentifier(&NSString::from_str(TABBING_ID));
+    window.setTabbingMode(NSWindowTabbingMode::Preferred);
+    window.setContentMinSize(NSSize::new(MIN_SIZE.0, MIN_SIZE.1));
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     window.setRepresentedURL(Some(&url));
     window.center();
