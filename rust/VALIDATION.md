@@ -166,3 +166,9 @@
 - 断言口径变化：最小尺寸改断言 `contentMinSize`（标签栏显示后 frame 最小高度会增加标签栏高度，420 变 456），保护强度不变。
 - e2e：`打开编辑拖出移出` 场景新增 `tabs_share_one_window_group`（文本、图片、另一文本 → `tabbedWindows` 为 3、选中为最后者；再开第一个 → 数量不变、选中切换；窗口代理响应 `newWindowForTab:`；关闭一个标签后文件与吊栏卡片仍在）与单标签标签栏可见断言（`open_latest_text_and_restore`）。原有的复用、保存、热重载、关闭保护、移出保护断言在标签模式下全部保持。
 - 未验证：标签栏上“＋”按钮的真实渲染与真实点击（只断言响应链上有 `newWindowForTab:`）；真实鼠标拖动标签、把标签拖出成新窗口；锁屏/无激活环境下的真实 key 切换（沿用降级通知）。
+
+## 7. 任务单 13：标签栏“＋”新建 Markdown 笔记（v1.1）
+
+- 实现要点：`editor::new_tab_requested` 调核心 `create_document("", "md")`（空名称即默认“未命名”，重名由存储层避让为“未命名 2”…；内容为 MD 模板 `# 便签`；不弹命名框；创建即记访问成为最新），再刷新吊栏并 `open_file` 在同一标签组新标签打开并选中；失败弹错误提示。顺带修复任务 12 遗留缺陷：已关闭的标签窗口会在随后几个事件泵周期里“复活”成幽灵标签（`tabbedWindows` 多出已关闭文档）。修法：`on_will_close` 中把窗口摘出标签组、设 `tabbingMode=Disallowed` 并 `orderOut`。
+- 测试：核心 `plus_style_default_markdown_note_avoids_existing_names_without_prompt`（默认命名、依次避让、MD 模板、最新卡片）；e2e 场景 `plus_creates_markdown_note`（在 `打开编辑拖出移出` 内）：向窗口代理发 `newWindowForTab:`，连续两次断言新文件“未命名.md”“未命名 2.md”落盘且为 MD 模板、为吊栏最新、标签组数量各加一且与原标签同组、新标签被选中；`tabs_share_one_window_group` 补充关闭后等 0.3 秒再断言标签数（防幽灵标签）。先红（实现前 e2e 报“应出现 未命名.md 的窗口”）后绿。
+- 未验证：标签栏上“＋”按钮的真实渲染与真实点击；`NSApplication sendAction:to:from:` 经完整响应链的路径（本测试直接把同一选择子发给窗口代理）；“不弹命名框”只由代码路径不调用 `prompt_text` 保证（e2e 非交互模式下命名框本就不弹，无法观测）。
