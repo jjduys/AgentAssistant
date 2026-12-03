@@ -201,14 +201,25 @@ fn open_latest_text_and_restore(e: &E2e) -> E2eResult {
         return Err(format!("只有一个标签时标签栏应可见，实际 {tab_bar:?}"));
     }
 
-    // 最小化依赖窗口服务器动画；无法完成时（例如无登录会话的环境）跳过“被最小化”的前提，
-    // 仍断言再次打开不新建窗口。
-    window.miniaturize(None);
-    let minimized = e.wait_until(1.5, |_| window.isMiniaturized());
-    if !minimized {
+    // 最小化的前提是窗口已真正显示到屏幕上（任务单 15 实测：打开后立即 miniaturize 时，应用激活与
+    // 窗口上屏尚未完成——遮挡状态不含 Visible、isActive=false——AppKit 会静默丢弃这次最小化）。
+    // 所以先等“已上屏”这一状态，再最小化并等“已最小化”状态，不用固定短等待。
+    let on_screen = e.wait_until(5.0, |_| {
+        window
+            .occlusionState()
+            .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+    });
+    if on_screen {
+        window.miniaturize(None);
+        ensure!(
+            e.wait_until(5.0, |_| window.isMiniaturized()),
+            "窗口已上屏时最小化应生效（遮挡状态 {:?}）",
+            window.occlusionState()
+        );
+    } else {
         e.unverified(
             "窗口最小化后再次打开应恢复",
-            "本环境最小化未生效，前提不成立",
+            "窗口 5 秒内未上屏（遮挡状态不含 Visible），无法最小化",
         );
     }
     e.app(editor::open_latest);
