@@ -203,14 +203,12 @@ fn open_latest_text_and_restore(e: &E2e) -> E2eResult {
     // 仍断言再次打开不新建窗口。
     window.miniaturize(None);
     let minimized = e.wait_until(1.5, |_| window.isMiniaturized());
-    println!(
-        "e2e: 窗口最小化 {}",
-        if minimized {
-            "已生效"
-        } else {
-            "本环境未生效"
-        }
-    );
+    if !minimized {
+        e.unverified(
+            "窗口最小化后再次打开应恢复",
+            "本环境最小化未生效，前提不成立",
+        );
+    }
     e.app(editor::open_latest);
     ensure!(
         e.wait_until(3.0, |_| !window.isMiniaturized()),

@@ -32,7 +32,10 @@ pub fn run(e: &mut E2e) -> E2eResult {
     // 非激活面板成为 key 窗口由窗口服务器异步落定：等待而不是立即断言。
     // 屏幕锁定时系统不允许任何窗口成为 key，此时降级为只验证面板声明了可成为 key 窗口。
     if e.screen_locked() {
-        println!("e2e: 屏幕已锁定，“吊栏成为 key 窗口”降级为只验证 canBecomeKeyWindow");
+        e.unverified(
+            "吊栏展开后成为 key 窗口",
+            "屏幕已锁定，降级为只验证 canBecomeKeyWindow",
+        );
         ensure!(
             e.app(|app| app.shelf.can_become_key()),
             "吊栏面板应声明可成为 key 窗口（接收 ⌘V 与 Esc）"

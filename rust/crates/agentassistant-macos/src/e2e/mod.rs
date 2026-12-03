@@ -104,7 +104,13 @@ pub struct E2e {
     clock: Arc<ControlledClock>,
     /// 本进程收到 `NSApplicationDidBecomeActiveNotification` 的次数。
     activations: Rc<Cell<usize>>,
+    /// 本次运行里报告的未验证 / 降级项（见 [`E2e::unverified`]）。
+    unverified: std::cell::RefCell<Vec<String>>,
 }
+
+/// 未验证项的固定输出前缀：每个降级项独占一行 `AARS-E2E-UNVERIFIED: <项>｜<原因>`，
+/// 由 `scripts/accept.sh` 解析汇总；存在任何未验证项时验收默认不通过。
+pub const UNVERIFIED_PREFIX: &str = "AARS-E2E-UNVERIFIED: ";
 
 /// 激活观测的起点（见 [`E2e::activation_mark`]）。
 #[derive(Debug, Clone, Copy)]
@@ -225,6 +231,15 @@ impl E2e {
     /// 让受控时钟从当前读数继续跟随真实时间。
     pub fn resume_clock(&self) {
         self.clock.resume();
+    }
+
+    /// 报告一个未验证 / 降级项（环境不允许真实执行该断言）：以固定前缀行输出，不计为通过。
+    /// 输入：被跳过或降级的检查项、原因。
+    pub fn unverified(&self, item: &str, reason: &str) {
+        println!("{UNVERIFIED_PREFIX}{item}｜{reason}");
+        self.unverified
+            .borrow_mut()
+            .push(format!("{item}｜{reason}"));
     }
 
     /// 隔离数据根。
@@ -352,6 +367,7 @@ fn assemble(root: DataRoot) -> Result<(E2e, ActivationObserver), String> {
         root,
         clock,
         activations,
+        unverified: Default::default(),
     };
     ctx.spin(0.2);
     Ok((ctx, observer))
@@ -361,6 +377,10 @@ fn assemble(root: DataRoot) -> Result<(E2e, ActivationObserver), String> {
 fn run_scenarios(root: DataRoot) -> Result<(), String> {
     let (mut ctx, _observer) = assemble(root)?;
     let mut result = Ok(());
+    // 验收脚本自测用：模拟一个降级项，验证“未验证项默认不通过”的整条链路。
+    if std::env::var_os("AARS_E2E_SIMULATE_UNVERIFIED").is_some() {
+        ctx.unverified("模拟降级项", "AARS_E2E_SIMULATE_UNVERIFIED 触发");
+    }
     for (name, scenario) in SCENARIOS {
         // 每个场景从真实时间起步，消除场景间的受控时钟顺序依赖。
         ctx.clock.realign();
@@ -375,6 +395,10 @@ fn run_scenarios(root: DataRoot) -> Result<(), String> {
         }
     }
     app::uninstall();
+    let count = ctx.unverified.borrow().len();
+    if result.is_ok() && count > 0 {
+        println!("e2e: 共 {count} 个未验证项（已逐项以 {UNVERIFIED_PREFIX} 前缀输出）");
+    }
     result
 }
 

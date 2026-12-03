@@ -10,8 +10,8 @@
 //! 2. 本应用在前台、另一个编辑窗口是 key 窗口（吊栏不是 key），单击图片卡片的缩略图；
 //! 3. 同 2，单击文字卡片底部的文件名标签（已打开的文档切到它的标签）。
 //!
-//! 环境降级：屏幕锁定，或无法让编辑窗口取得 key（第 2、3 种的前提）时，打印“未验证”并跳过对应单击，
-//! 不算通过（见 `VALIDATION.md`）。
+//! 环境降级：屏幕锁定，或无法让编辑窗口取得 key（第 2、3 种的前提）时，经 `E2e::unverified` 以固定前缀行报告“未验证”并跳过对应单击，
+//! 不算通过：验收脚本默认因此判不通过（见 `VALIDATION.md`）。
 
 use agentassistant_core::shelf_policy::{Point, TriggerCorner};
 use objc2::rc::Retained;
@@ -39,7 +39,7 @@ const IMAGE_CARD: &str = "单击打开.png";
 
 pub fn run(e: &mut E2e) -> E2eResult {
     if e.screen_locked() {
-        println!("e2e: 单击打开卡片 未验证：屏幕已锁定，窗口服务器不投递点击（不计为通过）");
+        e.unverified("单击打开卡片", "屏幕已锁定，窗口服务器不投递点击");
         return Ok(());
     }
     let result = scenarios(e);
@@ -138,8 +138,9 @@ fn single_click_opens(e: &E2e, name: &str, spot: Spot, focus: Focus) -> E2eResul
             .ok_or(format!("{other} 的编辑窗口应仍然打开"))?;
         window.makeKeyWindow();
         if !e.wait_until(1.0, |_| window.isKeyWindow() && !panel.isKeyWindow()) {
-            println!(
-                "e2e: 单击 {name}（{spot:?}，{focus:?}）未验证：编辑窗口无法取得 key（不计为通过）"
+            e.unverified(
+                &format!("单击 {name}（{spot:?}，{focus:?}）"),
+                "编辑窗口无法取得 key",
             );
             return Ok(());
         }
