@@ -9,10 +9,10 @@ RUST_DIR="${0:A:h:h}"
 cd "$RUST_DIR"
 # 非登录 shell 下沿用登录 shell 的 PATH 以找到 Rust 工具链
 (( $+commands[cargo] )) || export PATH="$(zsh -lc 'print -r -- $PATH')"
-APP="$RUST_DIR/build/AgentAssistantRS.app"
+APP="$RUST_DIR/build/AgentAssistant2.app"
 BIN="$APP/Contents/MacOS/AgentAssistantRS"
 # e2e 测试包：带 `e2e` feature 的单独构建，只用来跑 --e2e；正式 .app 不含 e2e 入口。
-E2E_BIN="$RUST_DIR/build/AgentAssistantRS-e2e.app/Contents/MacOS/AgentAssistantRS"
+E2E_BIN="$RUST_DIR/build/AgentAssistant2-e2e.app/Contents/MacOS/AgentAssistantRS"
 CORE=agentassistant-core
 PASSED=()
 

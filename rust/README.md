@@ -10,7 +10,7 @@ macOS 菜单栏常驻工具：把临时文字、文件和图片挂在屏幕边�
 
 ```zsh
 cargo build --release -p agentassistant-macos   # 仅编译二进制：target/release/AgentAssistantRS
-zsh scripts/build-app.sh                        # 打包 build/AgentAssistantRS.app（release 构建 + Info.plist + AppIcon + ad-hoc 签名）
+zsh scripts/build-app.sh                        # 打包 build/AgentAssistant2.app（release 构建 + Info.plist + AppIcon + ad-hoc 签名）
 AARS_BUILD_NUMBER=7 zsh scripts/build-app.sh    # 指定构建号（默认 1；版本号取自 Cargo.toml 的 workspace.package.version）
 ```
 
@@ -24,8 +24,8 @@ cargo check -p agentassistant-core --all-features --target x86_64-unknown-linux-
 ## 运行
 
 ```zsh
-open build/AgentAssistantRS.app                                  # 正常使用：菜单栏出现图标，无 Dock 图标
-build/AgentAssistantRS.app/Contents/MacOS/AgentAssistantRS       # 前台运行（Ctrl-C 结束），便于看日志
+open build/AgentAssistant2.app                                  # 正常使用：菜单栏出现图标，无 Dock 图标
+build/AgentAssistant2.app/Contents/MacOS/AgentAssistantRS       # 前台运行（Ctrl-C 结束），便于看日志
 … --show                                                         # 启动即展开吊栏
 … --data-dir /tmp/aars-try                                       # 指定数据根（优先于环境变量），试用不碰真实数据
 ```

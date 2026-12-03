@@ -21,7 +21,7 @@ rust/
 ├── .cargo/config.toml              # MACOSX_DEPLOYMENT_TARGET=13.0
 ├── resources/                      # Info.plist 模板（__VERSION__/__BUILD__）、AppIcon.icns
 ├── scripts/
-│   ├── build-app.sh                # release 构建 → build/AgentAssistantRS.app → ad-hoc 签名
+│   ├── build-app.sh                # release 构建 → build/AgentAssistant2.app → ad-hoc 签名
 │   └── accept.sh                   # 验收：step "<名称>" <命令>，一条命令跑完
 └── crates/
     ├── agentassistant-core/src/

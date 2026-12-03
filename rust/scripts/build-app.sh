@@ -1,8 +1,8 @@
 #!/bin/zsh
-# 构建 AgentAssistantRS.app：release 构建 → 拼装包结构 → 写 Info.plist → ad-hoc 签名。
-# 用法：zsh rust/scripts/build-app.sh            产物：rust/build/AgentAssistantRS.app
+# 构建 AgentAssistant2.app：release 构建 → 拼装包结构 → 写 Info.plist → ad-hoc 签名。
+# 用法：zsh rust/scripts/build-app.sh            产物：rust/build/AgentAssistant2.app
 # 环境变量：AARS_BUILD_NUMBER 覆盖构建号（默认 1）。
-#           AARS_E2E=1 构建带 `e2e` feature 的测试包（独立 target 目录，产物 rust/build/AgentAssistantRS-e2e.app），
+#           AARS_E2E=1 构建带 `e2e` feature 的测试包（独立 target 目录，产物 rust/build/AgentAssistant2-e2e.app），
 #           只供验收脚本跑 --e2e；正式包（默认）绝不带 e2e 入口。
 set -euo pipefail
 RUST_DIR="${0:A:h:h}"
@@ -16,11 +16,11 @@ BUILD="${AARS_BUILD_NUMBER:-1}"
 
 export MACOSX_DEPLOYMENT_TARGET=13.0
 if [[ "${AARS_E2E:-}" == 1 ]]; then
-  OUT_NAME="AgentAssistantRS-e2e.app"
+  OUT_NAME="AgentAssistant2-e2e.app"
   TARGET_DIR="$RUST_DIR/target/e2e"
   CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release -p agentassistant-macos --features e2e
 else
-  OUT_NAME="AgentAssistantRS.app"
+  OUT_NAME="AgentAssistant2.app"
   TARGET_DIR="$RUST_DIR/target"
   cargo build --release -p agentassistant-macos
 fi

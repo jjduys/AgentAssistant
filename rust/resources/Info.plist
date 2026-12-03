@@ -7,9 +7,9 @@
 	<key>CFBundleIdentifier</key>
 	<string>local.agentassistant.rs</string>
 	<key>CFBundleName</key>
-	<string>AgentAssistantRS</string>
+	<string>AgentAssistant2</string>
 	<key>CFBundleDisplayName</key>
-	<string>AgentAssistantRS</string>
+	<string>AgentAssistant2</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>

@@ -5,8 +5,8 @@
 
 ## 开始前
 
-1. 在 `rust/` 下执行 `zsh scripts/build-app.sh`，产物 `build/AgentAssistantRS.app`。
-2. **用隔离数据根试用**，不要碰真实数据：`build/AgentAssistantRS.app/Contents/MacOS/AgentAssistantRS --data-dir /tmp/aars-manual`（前台运行，Ctrl-C 结束；需要点击“关于”以外的系统授权时也可用 `open` 启动）。验证“真实数据位置”一项时再不带参数启动。
+1. 在 `rust/` 下执行 `zsh scripts/build-app.sh`，产物 `build/AgentAssistant2.app`。
+2. **用隔离数据根试用**，不要碰真实数据：`build/AgentAssistant2.app/Contents/MacOS/AgentAssistantRS --data-dir /tmp/aars-manual`（前台运行，Ctrl-C 结束；需要点击“关于”以外的系统授权时也可用 `open` 启动）。验证“真实数据位置”一项时再不带参数启动。
 3. 若本机同时在跑 Swift 版，默认快捷键会冲突（见第 5、24 项）；做快捷键项前先退出 Swift 版。
 4. 每项做完在“结果”列打勾；发现差异记下现象与步骤。
 
@@ -22,7 +22,7 @@
 | 7 | 右键 → 关于 AgentAssistant | 模态窗口，标题“AgentAssistant（Rust 版）<版本>（构建 <构建号>）”；正文含触发角、三个快捷键及“可用”状态、剪贴板记录状态、截图监听状态、存储目录；窗口位于最前、居中；点“好”关闭 | 7 | ☐ |
 | 8 | 右键 → 打开存储目录 | 访达打开 `<数据根>/Files` | 8 | ☐ |
 | 9 | 在“关于”窗口显示期间，把鼠标移入触发角 | 吊栏不展开；关闭“关于”后再移入才展开 | 41 | ☐ |
-| 10 | 应用在后台时，用 `open -a build/AgentAssistantRS.app`（或 Finder 双击 .app）再次启动 | 不出现第二个实例；吊栏展开（Reopen） | 行为清单 §6 | ☐ |
+| 10 | 应用在后台时，用 `open -a build/AgentAssistant2.app`（或 Finder 双击 .app）再次启动 | 不出现第二个实例；吊栏展开（Reopen） | 行为清单 §6 | ☐ |
 | **主菜单与退出** |||||
 | 11 | 打开任一编辑窗口（或设置窗口）使应用在前台，检查屏幕顶部菜单栏 | 有“AgentAssistant / 编辑 / 文件”三个菜单：应用菜单含 关于、设置… ⌘,、退出 ⌘Q；编辑含 撤销/剪切/复制/粘贴/全选；文件含 导入文件… ⌘O、关闭窗口 ⌘W；在文本窗口里 ⌘C/⌘V/⌘Z 真实生效 | 3（任务单 10） | ☐ |
 | 12 | 在编辑窗口按 ⌘,、⌘O、⌘W | 分别打开设置、导入面板、关闭当前窗口 | 22、63 | ☐ |
