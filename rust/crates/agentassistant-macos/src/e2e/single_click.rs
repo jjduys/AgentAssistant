@@ -155,7 +155,7 @@ fn single_click_opens(e: &E2e, name: &str, spot: Spot, focus: Focus) -> E2eResul
 }
 
 /// 经触发角真实展开吊栏并等布局稳定（与真人移到触发角、再移到卡片上所需的时间相当）。
-fn expand_shelf(e: &E2e) -> E2eResult {
+pub(super) fn expand_shelf(e: &E2e) -> E2eResult {
     let (center, corner) = e.app(|app| {
         let f = NSScreen::mainScreen(app.mtm).map(|s| s.frame()).unwrap();
         (
@@ -248,7 +248,7 @@ const VISIBLE_FILES: [&str; 11] = [
 ];
 
 /// 场景入口：单击一张卡片，吊栏当前可见的全部卡片按卡片顺序作为标签打开，点中的被选中，
-/// 只有点中的记访问；失败隔离；其他打开入口（⌃⌥Return、“＋”）仍只开单个。
+/// 只有点中的记访问；失败隔离；“＋”仍只开单个（⌃⌥Return 见 `latest_all.rs`）。
 /// 点击与单击场景相同：本进程内合成按下、抬起事件，经 `NSApplication sendEvent:` 分发。
 /// 屏幕锁定时只有“点中文件成为 key”一项降级为未验证，其余断言照常执行。
 pub fn run_visible(e: &mut E2e) -> E2eResult {
@@ -494,20 +494,13 @@ fn visible_scenarios(e: &mut E2e) -> E2eResult {
         selected_name(e, &known)
     );
 
-    // ④ 回归：⌃⌥Return（打开最近）与“＋”新建仍只开单个文件。
+    // ④ 回归：“＋”新建仍只开单个文件（⌃⌥Return 改为打开默认展示的全部，见 `latest_all.rs`）。
     close_all(e);
     prepare(e, &nine)?;
-    e.app(crate::editor::open_latest);
-    e.spin(0.5);
-    ensure!(
-        e.app(|app| app.editors.window_count()) == 1,
-        "打开最近文件只应开 1 个窗口，实际 {}",
-        e.app(|app| app.editors.window_count())
-    );
     crate::editor::push_card_action(crate::editor::CardAction::NewTab);
     ensure!(
-        e.wait_until(2.0, |app| app.editors.window_count() == 2),
-        "“＋”新建只应再开 1 个窗口，实际 {}",
+        e.wait_until(2.0, |app| app.editors.window_count() == 1),
+        "“＋”新建只应开 1 个窗口，实际 {}",
         e.app(|app| app.editors.window_count())
     );
     Ok(())
@@ -515,7 +508,7 @@ fn visible_scenarios(e: &mut E2e) -> E2eResult {
 
 /// 清空并重建文件，按给定顺序依次记访问（间隔 1 秒，受控时钟），使卡片顺序左旧右新即给定顺序；
 /// 文件 `bad.txt` 写入非法 UTF-8，其余写 Markdown 文本。刷新吊栏数据。
-fn prepare(e: &E2e, names: &[String]) -> E2eResult {
+pub(super) fn prepare(e: &E2e, names: &[String]) -> E2eResult {
     e.app(actions::hide_shelf);
     e.clear_files()?;
     e.freeze_clock();
@@ -563,7 +556,7 @@ fn click_card(e: &E2e, name: &str) -> E2eResult {
 }
 
 /// 与 `name` 所在编辑标签组的成员（按标签顺序）对应的文件名；没有编辑窗口为空。
-fn tab_names(e: &E2e, known: &[String]) -> Vec<String> {
+pub(super) fn tab_names(e: &E2e, known: &[String]) -> Vec<String> {
     e.app(|app| {
         let Some(any) = known.iter().find_map(|n| app.editors.window(n)) else {
             return Vec::new();
@@ -589,7 +582,7 @@ fn tab_names(e: &E2e, known: &[String]) -> Vec<String> {
 }
 
 /// 编辑标签组里选中的标签对应的文件名。
-fn selected_name(e: &E2e, known: &[String]) -> Option<String> {
+pub(super) fn selected_name(e: &E2e, known: &[String]) -> Option<String> {
     e.app(|app| {
         let any = known.iter().find_map(|n| app.editors.window(n))?;
         let selected = any.tabGroup()?.selectedWindow()?;
@@ -605,7 +598,7 @@ fn selected_name(e: &E2e, known: &[String]) -> Option<String> {
 }
 
 /// 读 `.access-history.json`：文件名 → 访问时间的原文。
-fn access_stamps(e: &E2e) -> std::collections::BTreeMap<String, String> {
+pub(super) fn access_stamps(e: &E2e) -> std::collections::BTreeMap<String, String> {
     let text = std::fs::read_to_string(e.root().files_dir().join(".access-history.json"))
         .unwrap_or_default();
     text.trim()
@@ -623,7 +616,7 @@ fn access_stamps(e: &E2e) -> std::collections::BTreeMap<String, String> {
 }
 
 /// 前后两次快照里值有变化（含新增）的文件名，按名称排序。
-fn changed(
+pub(super) fn changed(
     before: &std::collections::BTreeMap<String, String>,
     after: &std::collections::BTreeMap<String, String>,
 ) -> Vec<String> {
@@ -635,7 +628,7 @@ fn changed(
 }
 
 /// 关闭本场景打开的全部编辑窗口。
-fn close_all(e: &E2e) {
+pub(super) fn close_all(e: &E2e) {
     let mut names: Vec<&str> = VISIBLE_FILES.to_vec();
     names.push("未命名.md");
     for name in names {
@@ -697,7 +690,7 @@ fn click_sync(window: &NSWindow, in_window: NSPoint) {
 }
 
 /// 指针停在卡片条左边缘（触发边缘自动滚动，与真人翻看更早的卡片相同），直到滚到最旧一端。
-fn scroll_to_oldest(e: &E2e) -> E2eResult {
+pub(super) fn scroll_to_oldest(e: &E2e) -> E2eResult {
     let strip = e.app(|app| app.shelf.strip_screen_rect());
     let edge = Point {
         x: strip.x + 10.0,
@@ -713,7 +706,7 @@ fn scroll_to_oldest(e: &E2e) -> E2eResult {
 }
 
 /// 吊栏数据变化：新增一个更新的文件并按最新内容刷新吊栏（卡片条重建、回到最新一端）。
-fn shelf_changes(e: &E2e, name: &str) -> E2eResult {
+pub(super) fn shelf_changes(e: &E2e, name: &str) -> E2eResult {
     e.seed_file(name, &format!("# {name}\n正文"))?;
     e.advance_clock(1.0);
     e.app(|app| app.assistant.touch_file(name))
@@ -767,7 +760,7 @@ fn click_tab(e: &E2e, name: &str, known: &[String]) -> Result<String, String> {
 /// 2) 用户在标签栏上点击该标签（本进程内合成的真实点击）——记一次访问。
 ///
 /// 输入：本次打开的集合、点中项、场景里全部文件名。屏幕锁定或窗口取不到 key 时第 2 步记未验证。
-fn only_user_selection_records_access(
+pub(super) fn only_user_selection_records_access(
     e: &E2e,
     opened: &[String],
     selected: &str,
@@ -824,7 +817,7 @@ fn only_user_selection_records_access(
 }
 
 /// 反复推进事件循环直到条件成立或超时（条件里可以调用 `e.app`，与 [`E2e::wait_until`] 不同）。
-fn eventually(e: &E2e, timeout: f64, mut cond: impl FnMut() -> bool) -> bool {
+pub(super) fn eventually(e: &E2e, timeout: f64, mut cond: impl FnMut() -> bool) -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(timeout);
     loop {
         if cond() {

@@ -160,13 +160,17 @@ fn empty_store_opens_shelf(e: &E2e) -> E2eResult {
 
 fn open_latest_text_and_restore(e: &E2e) -> E2eResult {
     e.clear_files()?;
-    seed(e, "older.txt", b"older", -100)?;
+    // older.txt 在 3 天之外（不在吊栏上）：⌃⌥Return 只打开吊栏默认展示的文件，这里只有 note.txt。
+    // 多个文件的批量打开见 `latest_all.rs`。
+    seed(e, "older.txt", b"older", -4 * 24 * 3600)?;
     seed(e, "note.txt", "第一行\n第二行".as_bytes(), -50)?;
     e.app(editor::open_latest);
     wait_window(e, "note.txt")?;
+    e.spin(0.3);
     ensure!(
         e.app(|app| app.editors.window_count()) == 1,
-        "应只有最近文件一个窗口"
+        "应只有吊栏上的最近文件一个窗口，实际 {}",
+        e.app(|app| app.editors.window_count())
     );
     ensure!(
         e.app(|app| app.editors.text_of("note.txt")) == Some("第一行\n第二行".to_string()),
@@ -345,7 +349,11 @@ fn tabs_share_one_window_group(e: &E2e) -> E2eResult {
     close_window(e, "tab2.txt")?;
     // 关闭后等几个事件泵周期，确认已关闭的标签不会“复活”成幽灵标签（任务单 13 排查出的缺陷）。
     e.spin(0.3);
-    ensure!(tabs_of(&note).len() == 2, "关闭后标签组应剩 2 个");
+    ensure!(
+        tabs_of(&note).len() == 2,
+        "关闭后标签组应剩 2 个，实际 {:?}",
+        tab_titles(&note)
+    );
     ensure!(
         e.root().files_dir().join("tab2.txt").exists()
             && shelf_names(e).contains(&"tab2.txt".to_string()),

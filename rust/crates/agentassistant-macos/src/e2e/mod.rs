@@ -12,6 +12,7 @@
 mod add_files;
 mod clipboard;
 mod hotkey_probe;
+mod latest_all;
 mod menus;
 mod modal;
 mod open_edit;
@@ -92,6 +93,7 @@ const SCENARIOS: &[Scenario] = &[
     ("模态期间事件泵", modal::run),
     ("单击吊栏卡片即打开", single_click::run),
     ("单击卡片打开吊栏全部可见文件", single_click::run_visible),
+    ("⌃⌥Return 打开吊栏默认展示的全部文件", latest_all::run),
 ];
 
 /// 整体超时。

@@ -353,3 +353,10 @@ pub fn pump_events(app: &mut App) {
         }
     }
 }
+
+#[cfg(feature = "e2e")]
+/// e2e 专用触发入口：执行某角色快捷键按下时的同一个处理函数（[`pump_events`] 收到按下事件后调用的
+/// [`action_for`]），不注册、不合成真实按键（e2e 不注册 ⌃⌥Return 等真实组合）。
+pub fn trigger_for_e2e(app: &mut App, role: HotkeyRole) {
+    action_for(role)(app);
+}

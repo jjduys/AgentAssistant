@@ -298,8 +298,28 @@ fn ensure_tab_bar_visible(window: &NSWindow) {
     }
 }
 
-/// 打开最近文件（⌃⌥Return）：没有文件时展开吊栏。
+/// ⌃⌥Return（及右键菜单“打开最近访问文件”）：在按键处理时快照吊栏“默认展示”的卡片
+/// （停在最新一端的那几张，最多 7 张；与卡片条滚动位置、吊栏是否收起无关），以最新文件为点中项，
+/// 交给与单击卡片相同的批量打开逻辑（任务单 16，用户故事 85–86）。
+/// 吊栏为空时沿用原行为：有更早的文件就打开最近的那一个，没有文件则展开吊栏。
 pub fn open_latest(app: &mut App) {
+    let shelf_width = app
+        .assistant
+        .shelf_frame(crate::shelf::visible_frame(app.mtm))
+        .width;
+    match app.assistant.shelf_default_shown(shelf_width) {
+        Ok(names) if !names.is_empty() => {
+            let selected = names.last().cloned().unwrap_or_default();
+            push_card_action(CardAction::Open(BatchOpen { names, selected }));
+            return;
+        }
+        Ok(_) => {}
+        Err(error) => {
+            dialogs::show_error(app.mtm, &error.to_string());
+            actions::show_shelf(app);
+            return;
+        }
+    }
     match app.assistant.open_latest_file() {
         Ok(Some(target)) => present(app, target),
         Ok(None) => actions::show_shelf(app),
