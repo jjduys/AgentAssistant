@@ -172,3 +172,16 @@
 - 实现要点：`editor::new_tab_requested` 调核心 `create_document("", "md")`（空名称即默认“未命名”，重名由存储层避让为“未命名 2”…；内容为 MD 模板 `# 便签`；不弹命名框；创建即记访问成为最新），再刷新吊栏并 `open_file` 在同一标签组新标签打开并选中；失败弹错误提示。顺带修复任务 12 遗留缺陷：已关闭的标签窗口会在随后几个事件泵周期里“复活”成幽灵标签（`tabbedWindows` 多出已关闭文档）。修法：`on_will_close` 中把窗口摘出标签组、设 `tabbingMode=Disallowed` 并 `orderOut`。
 - 测试：核心 `plus_style_default_markdown_note_avoids_existing_names_without_prompt`（默认命名、依次避让、MD 模板、最新卡片）；e2e 场景 `plus_creates_markdown_note`（在 `打开编辑拖出移出` 内）：向窗口代理发 `newWindowForTab:`，连续两次断言新文件“未命名.md”“未命名 2.md”落盘且为 MD 模板、为吊栏最新、标签组数量各加一且与原标签同组、新标签被选中；`tabs_share_one_window_group` 补充关闭后等 0.3 秒再断言标签数（防幽灵标签）。先红（实现前 e2e 报“应出现 未命名.md 的窗口”）后绿。
 - 未验证：标签栏上“＋”按钮的真实渲染与真实点击；`NSApplication sendAction:to:from:` 经完整响应链的路径（本测试直接把同一选择子发给窗口代理）；“不弹命名框”只由代码路径不调用 `prompt_text` 保证（e2e 非交互模式下命名框本就不弹，无法观测）。
+
+## 8. 复审3：四项修复（分支 rust/review3-fixes）
+
+| 提交 | 修复 | 测试 | 修复前失败证据 |
+|---|---|---|---|
+| `231ff43` 复审3-1 | e2e 测试包改用独立 bundle id `local.agentassistant.rs.e2e`（`AARS_E2E=1 build-app.sh` 用 plutil 写入）；e2e 入口拒绝以正式 id 运行并清空 e2e 自己的偏好域；`accept.sh` 运行前 `defaults delete local.agentassistant.rs.e2e`、并校验包 id | e2e 场景 `偏好域隔离`（首个场景）；`accept.sh` 步骤“e2e 包使用独立 bundle id” | 修复前：`FAIL: 偏好域隔离: e2e 不能以正式版 bundle id local.agentassistant.rs 运行`。变异“不强制显示标签栏”（注释掉 `ensure_tab_bar_visible` 调用，干净的 e2e 域）：`FAIL: 打开编辑拖出移出: 只有一个标签时标签栏应可见，实际 Some(false)`；不变异则 PASS |
+| `cd44bb5` 复审3-2 | e2e 经 `E2e::unverified` 输出 `AARS-E2E-UNVERIFIED: <项>｜<原因>`；`scripts/lib-unverified.sh` 收集与判定；`accept.sh` 结尾列出，存在即不通过，`AARS_ALLOW_UNVERIFIED=1` 放行（仍醒目列出） | `scripts/test-unverified-rule.sh`（无项通过 / 有项不通过并列出 / 加开关放行并列出，已纳入 accept）；`AARS_E2E_SIMULATE_UNVERIFIED=1` 可让真实 e2e 产生模拟降级项 | 修复前 lib 不存在，自测 5 项全 `command not found`（退出码 127） |
+| `756a899` 复审3-3 | 新标签锚点取 key 窗口所在标签组（否则按文件名最小的编辑窗口所在组）的 `NSWindowTabGroup.windows` 最后一个，追加到末尾 | `open_edit` 内 `new_tabs_append_in_open_order`（连续开 5 个文档）与 `plus_creates_markdown_note` 的“末尾”断言 | 修复前 5 次运行 5 次失败（复现率 5/5），如 `实际 [note.txt, ord4.txt, ord5.txt, ord3.txt, ord2.txt, ord1.txt, p.png]`；“＋”新建 3/3 次失败于 `[note.txt, 未命名.md, p.png]` |
+| `a76b583` 复审3-4 | `refresh_shelf` 不再因吊栏收起而跳过 | `plus_creates_markdown_note`：第 1 次吊栏收起、第 2 次吊栏显示时“＋”，均断言吊栏卡片数据立即含最新卡片且排在末尾、卡片条已重建 | 修复前：`“＋”新建后吊栏数据应立即含最新卡片 未命名.md（吊栏收起），实际 []` |
+
+- 未验证项新规则：e2e 里任何因环境降级而没有真实执行的断言，必须经 `E2e::unverified` 以固定前缀行报告；`accept.sh` 汇总并在结尾列出，**存在任何未验证项默认判验收不通过**；已知环境下可设 `AARS_ALLOW_UNVERIFIED=1` 放行，放行时仍逐项列出。当前三个来源：锁屏时“吊栏成为 key 窗口”降级、锁屏或无法取得 key 时“单击打开卡片”、“窗口最小化后再次打开应恢复”（本环境最小化不生效）。
+- 实跑（本环境屏幕锁定、最小化不生效）：不加开关连续 3 次，其余 16 步全部通过，仅因未验证项判不通过（每次列出 1–3 项）；加开关 1 次通过并列出 3 项。
+- e2e 其他写入途径检查：剪贴板用命名私有剪贴板、废纸篓用内存实现、数据根强制在临时目录、快捷键只注册测试组合；`正式包不含 e2e` 与“冒烟”步骤仍以正式 bundle id 启动正式二进制（不跑 e2e 场景），属于既有行为，未改。
