@@ -1,11 +1,16 @@
 //! e2e 场景·单击吊栏卡片即打开（任务单 11，用户故事 75）。
 //!
-//! 与用户使用时相同的条件：吊栏经触发角真实展开（非激活面板、本应用不在前台、触发与收起采样照常运行），
-//! 向卡片中点投递一次合成的真实鼠标单击——在本进程内构造 `NSEvent`（按下、抬起各一个，
-//! windowNumber 为吊栏面板），放进本应用事件队列，由事件循环取出后经 `NSApplication sendEvent:` 分发；
-//! 不直接调用卡片的处理函数，也不做任何系统级事件注入。断言一次单击即打开对应文档（文字卡片与图片卡片各一次）。
+//! 与用户使用时相同的条件：吊栏经触发角真实展开（非激活面板、触发与收起采样照常运行），指针停在卡片上，
+//! 向卡片投递一次合成的真实鼠标单击——在本进程内构造 `NSEvent`（按下、抬起各一个，windowNumber 为吊栏面板），
+//! 放进本应用事件队列，由事件循环取出后经 `NSApplication sendEvent:` 分发；不直接调用卡片的处理函数，
+//! 也不做任何系统级事件注入。断言一次单击即在编辑标签组中打开对应文档并选中它的标签。
 //!
-//! 环境降级：屏幕锁定或吊栏面板无法展开时，窗口服务器不会按真实方式投递点击，场景打印“未验证”并跳过，
+//! 覆盖三种单击：
+//! 1. 本应用不在前台、吊栏是 key 窗口，单击文字卡片的摘录；
+//! 2. 本应用在前台、另一个编辑窗口是 key 窗口（吊栏不是 key），单击图片卡片的缩略图；
+//! 3. 同 2，单击文字卡片底部的文件名标签（已打开的文档切到它的标签）。
+//!
+//! 环境降级：屏幕锁定，或无法让编辑窗口取得 key（第 2、3 种的前提）时，打印“未验证”并跳过对应单击，
 //! 不算通过（见 `VALIDATION.md`）。
 
 use agentassistant_core::shelf_policy::{Point, TriggerCorner};
@@ -48,14 +53,10 @@ fn scenarios(e: &mut E2e) -> E2eResult {
     std::fs::write(e.root().files_dir().join(IMAGE_CARD), TINY_PNG)
         .map_err(|err| format!("写入图片失败：{err}"))?;
     e.freeze_clock();
-    // 卡片中部（文字卡片是摘录标签、图片卡片是缩略图）与底部文件名标签各单击一次。
-    for (name, spot) in [
-        (TEXT_CARD, Spot::Body),
-        (IMAGE_CARD, Spot::Body),
-        (TEXT_CARD, Spot::NameLabel),
-    ] {
-        single_click_opens(e, name, spot)?;
-    }
+    settle_inactive(e);
+    single_click_opens(e, TEXT_CARD, Spot::Body, Focus::Shelf)?;
+    single_click_opens(e, IMAGE_CARD, Spot::Body, Focus::Editor(TEXT_CARD))?;
+    single_click_opens(e, TEXT_CARD, Spot::NameLabel, Focus::Editor(IMAGE_CARD))?;
     e.resume_clock();
     Ok(())
 }
@@ -69,9 +70,18 @@ enum Spot {
     NameLabel,
 }
 
-/// 经触发角真实展开吊栏，对 `name` 的卡片在 `spot` 处单击一次，断言其窗口出现。
-fn single_click_opens(e: &E2e, name: &str, spot: Spot) -> E2eResult {
-    settle_inactive(e);
+/// 单击前的 key 窗口。
+#[derive(Debug, Clone, Copy)]
+enum Focus {
+    /// 吊栏展开后自己成为 key 窗口（`present` 里 `makeKeyWindow`）。
+    Shelf,
+    /// 吊栏展开后，给定文档的编辑窗口取得 key（用户刚在编辑窗口里，或关闭窗口后 AppKit 把 key 交给别的窗口）。
+    Editor(&'static str),
+}
+
+/// 经触发角真实展开吊栏，按 `focus` 布置 key 窗口，对 `name` 的卡片在 `spot` 处单击一次，
+/// 断言该文档在编辑标签组中打开且是选中的标签。
+fn single_click_opens(e: &E2e, name: &str, spot: Spot, focus: Focus) -> E2eResult {
     let (center, corner) = e.app(|app| {
         let f = NSScreen::mainScreen(app.mtm).map(|s| s.frame()).unwrap();
         (
@@ -122,27 +132,51 @@ fn single_click_opens(e: &E2e, name: &str, spot: Spot) -> E2eResult {
         false,
     );
 
+    if let Focus::Editor(other) = focus {
+        let window = e
+            .app(|app| app.editors.window(other))
+            .ok_or(format!("{other} 的编辑窗口应仍然打开"))?;
+        window.makeKeyWindow();
+        if !e.wait_until(1.0, |_| window.isKeyWindow() && !panel.isKeyWindow()) {
+            println!(
+                "e2e: 单击 {name}（{spot:?}，{focus:?}）未验证：编辑窗口无法取得 key（不计为通过）"
+            );
+            return Ok(());
+        }
+    }
+
     let hit = panel
         .contentView()
         // 内容视图铺满窗口、原点为 0：其父视图坐标即窗口坐标。
         .and_then(|content| content.hitTest(in_window))
         .map(|v| v.class().name().to_string_lossy().into_owned())
         .unwrap_or_else(|| "<无>".into());
-    println!("e2e: 单击 {name}（{spot:?}）：命中视图 {hit}");
+    let shelf_key = panel.isKeyWindow();
+    println!("e2e: 单击 {name}（{spot:?}，{focus:?}）：命中视图 {hit}，吊栏 key={shelf_key}");
 
     click_once(e, &panel, in_window);
-    let opened = e.wait_until(1.5, |app| app.editors.has_window(name));
     ensure!(
-        opened,
-        "单击一次吊栏上的 {name} 卡片（{spot:?}）应打开该文档（命中视图 {hit}，吊栏可见={}）",
+        e.wait_until(1.5, |app| app.editors.has_window(name)),
+        "单击一次吊栏上的 {name} 卡片（{spot:?}，{focus:?}）应打开该文档（命中视图 {hit}，单击前吊栏 key={shelf_key}，吊栏可见={}）",
         e.app(|app| app.shelf.is_visible())
     );
-    close_window(e, name)?;
+    let window = e.app(|app| app.editors.window(name)).unwrap();
+    let selected = || {
+        window
+            .tabGroup()
+            .and_then(|g| g.selectedWindow())
+            .is_some_and(|s| std::ptr::eq(&*s, &*window))
+    };
+    ensure!(
+        e.wait_until(1.5, |_| selected()),
+        "{name} 应是编辑标签组中选中的标签（标签数 {}）",
+        window.tabbedWindows().map_or(1, |w| w.len())
+    );
     Ok(())
 }
 
 /// 投递一次单击：按下与抬起两个合成 NSEvent 依次放进本应用事件队列，
-/// 由 [`E2e::spin`] 取出并经 `NSApplication sendEvent:` 分发（卡片在 mouseDown 里若进入跟踪循环，
+/// 由 [`E2e::spin`] 取出并经 `NSApplication sendEvent:` 分发（视图在 mouseDown 里若进入跟踪循环，
 /// 会自己从队列取到抬起事件，与真实点击一致）。
 fn click_once(e: &E2e, window: &NSWindow, in_window: NSPoint) {
     let nsapp = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());

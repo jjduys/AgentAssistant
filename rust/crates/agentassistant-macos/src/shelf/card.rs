@@ -15,6 +15,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{
     define_class, msg_send, sel, AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
+    Message,
 };
 use objc2_app_kit::{
     NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSDragOperation, NSDraggingContext,
@@ -66,6 +67,18 @@ define_class!(
         #[unsafe(method(acceptsFirstMouse:))]
         fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
             true
+        }
+
+        /// 卡片是一个整体点击目标：落在卡片内的点（× 按钮除外）都命中卡片本身。
+        /// 输入：父视图坐标中的点。输出：命中的视图；不在卡片内为 `None`。
+        ///
+        /// 原因（任务单 11）：吊栏不是 key 窗口时，AppKit 只问命中视图的 `acceptsFirstMouse:`；
+        /// 命中摘录标签或缩略图（默认返回 NO）时第一下单击只用来让吊栏成为 key，卡片收不到点击。
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> Option<Retained<NSView>> {
+            // SAFETY: 调用 NSView 的 hitTest:，参数与返回值类型与其声明一致。
+            let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: point] };
+            self.card_hit(hit)
         }
 
         #[unsafe(method(mouseDown:))]
@@ -192,6 +205,15 @@ impl CardView {
             close.setAction(Some(sel!(closeClicked:)));
         }
         this
+    }
+
+    /// 把父类命中结果收拢为卡片本身（× 按钮及其内部除外）。输入：`NSView` 默认命中结果。
+    fn card_hit(&self, hit: Option<Retained<NSView>>) -> Option<Retained<NSView>> {
+        let hit = hit?;
+        if hit.isDescendantOf(&self.ivars().close) {
+            return Some(hit);
+        }
+        Some(self.retain().into_super())
     }
 
     /// 打开这张卡片的文件（点击）。
