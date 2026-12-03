@@ -111,6 +111,24 @@
 | 修复前失败证据 | 只加测试、未改实现时运行 e2e：`AgentAssistantRS e2e: FAIL: 设置保存经真实试注册: 未被占用的组合应保存成功并关闭窗口，提示：快捷键被系统或其他应用占用，请更换组合键。` 修复后该场景 `ok`，整套 `PASS` |
 | 未覆盖点 | 真实组合（⌥A、⌃⌥Space 等）在主人机器上的保存只能实机确认；不带独占标志注册的其他应用（如部分旧应用）不会让试注册失败，此时保存成功但按键可能被对方截走（未与 Swift 原版的判定方式比对）；`cargo test` 层没有真实试注册用例（global-hotkey 要求在主线程创建管理器，cargo 测试线程不是主线程），由 e2e 覆盖 |
 
+## 3.5 单击吊栏卡片要点多次才能打开（真机缺陷，任务单 11；分支 `rust/t11-single-click`，基于 `92759d4`，已合并 `b752355`）
+
+现象（主人真机，基于 `e4f31a6`）：单击吊栏上的文字类文档卡片要点多次才能打开；期望单击一次即打开（用户故事 75）。
+
+测试数字更新：`cargo test` 仍为 180 通过 / 0 失败 / 1 忽略（缺陷在外壳，核心无新增用例）；e2e 场景增至 16（新增“单击吊栏卡片即打开”，含任务单 12 合入后的场景）；验收步骤 14 步。合并 `b752355` 后 `zsh rust/scripts/accept.sh` 连续 3 次以退出码 0 通过（每次 14 步全部通过、e2e 16 个场景全部 ok，单次约 41–46 秒，e2e 一步约 30 秒）。另：修复 A 后、修复 B 前的一轮连续验收中，1 次因并行工作区抢占测试快捷键失败（环境，非本缺陷），1 次即根因 B 的偶发失败。
+
+| 项 | 内容 |
+|---|---|
+| 根因 A（文字卡片，确定性） | 文字卡片的摘录标签用 `NSTextField::wrappingLabelWithString` 创建（`agentassistant-macos/src/shelf/card.rs:331`），AppKit 的 wrappingLabel 默认 `selectable=YES`。摘录占卡片中部大部分面积，单击落在它上面时被文本框拿去开始选字（字段编辑器 `NSTextView` 成为吊栏第一响应者），`CardView` 的 `mouseDown:`/`mouseUp:` 都收不到，不入队“打开”。第 2 次单击才落到卡片上——与“要点多次”一致 |
+| 根因 B（文字与图片卡片，吊栏不是 key 窗口时） | 吊栏不是 key 窗口时（例如编辑窗口正持有 key，或关闭窗口后 AppKit 把 key 交给别的窗口），`NSWindow sendEvent:` 只问**命中视图**的 `acceptsFirstMouse:`。单击命中的是缩略图 `NSImageView` 或标签（默认 NO），第一下只用来让吊栏成为 key，卡片收不到点击。`CardView` 自己的 `acceptsFirstMouse` 返回 true 却从未被问到，这正是任务单里“已实现 acceptsFirstMouse 仍打不开”的原因 |
+| 为何此前没测出 | 其他 e2e 场景用 `Card::click()` 直接调用打开处理函数，绕过了命中测试与事件分发 |
+| 取证方式 | ① 探针（`[DEBUG-t11]`/`[DEBUG-t11b]` 临时日志，已删除）：摘录标签 `selectable=true editable=false`；修复 A 前第 1 次合成单击命中 `NSTextField`，`CardView mouseDown/mouseUp` 均未打印，之后吊栏第一响应者为 `NSTextView`；第 2 次单击才打印 `CardView mouseUp` 并打开。② 变异实验 A：只加 `label.setSelectable(false)`，第 1 次单击即 `mouseDown`→`mouseUp` 并打开。③ 根因 B 的发现：修复 A 后连跑验收，第 2 次在图片卡片上失败；把场景循环 6 轮×3 次单击、并用占满全部 CPU 核心的空转进程加压，两次各复现 1/18，探针显示失败时 `front=true panel.key=false keyWindow=NSWindow`（刚关闭的编辑窗口仍持有 key），`CardView mouseDown` 未打印，多等 5 秒仍未打开（排除超时过短）。④ 把该状态做成确定性步骤（展开吊栏后让编辑窗口 `makeKeyWindow`）：连续 2 次稳定失败；变异实验 B：只加 `CardView` 的 `hitTest:` 重写，连续 2 次通过，探针显示命中视图变为 `AgentAssistantRSCardView` 并收到 `mouseDown`→`mouseUp`。⑤ 排除项：单击后吊栏仍可见（非收起逻辑吞掉）；受控时钟冻结期间卡片不重建（非重建替换视图） |
+| 提交 | `e543837`（修复 A 与场景）、`56b7f14`（修复 B 与场景扩展）；其间合并集成分支 `b752355`（任务单 12 标签页） |
+| 修复 | A：摘录标签 `setSelectable(false)`（`card.rs:334`，只用于展示）。B：`CardView` 重写 `hitTest:`（`card.rs:78`），卡片内的点（× 按钮及其内部除外）都命中卡片本身，于是 `acceptsFirstMouse` 问到的是卡片、`mouseDown/mouseUp` 直接到卡片；悬停跟踪区、× 按钮、拖出不受影响。B 也使 A 的文本框不再被命中，A 保留为语义修正 |
+| 测试 | e2e 场景“单击吊栏卡片即打开”（`e2e/single_click.rs` 的 `single_click::run`）：冻结时钟，经触发角真实展开吊栏（非激活面板、触发与收起采样照常运行），指针停在卡片上；在本进程内构造按下与抬起两个 `NSEvent`（windowNumber 为吊栏面板），放进本应用事件队列，由事件循环取出后经 `NSApplication sendEvent:` 分发（不直接调用处理函数，无系统级事件注入）。三次单击：① 本应用不在前台、吊栏是 key，点文字卡片摘录；② 编辑窗口持有 key（吊栏不是 key），点图片卡片缩略图；③ 同 ②，点文字卡片底部文件名标签。每次断言单击一次即打开，且该文档窗口在编辑标签组中是选中的标签（`tabGroup.selectedWindow`） |
+| 修复前失败证据 | 修复 A 前（只加场景）：`e2e: 单击 单击打开.md（Body）：命中视图 NSTextField` / `AgentAssistantRS e2e: FAIL: 单击吊栏卡片即打开: 单击一次吊栏上的 单击打开.md 卡片（Body）应打开该文档（命中视图 NSTextField，吊栏可见=true）`（两次相同）。修复 B 前（已有修复 A）：`e2e: 单击 单击打开.png（Body，Editor("单击打开.md")）：命中视图 NSImageView，吊栏 key=false` / `AgentAssistantRS e2e: FAIL: 单击吊栏卡片即打开: 单击一次吊栏上的 单击打开.png 卡片（Body，Editor("单击打开.md")）应打开该文档（命中视图 NSImageView，单击前吊栏 key=false，吊栏可见=true）`（两次相同）。修复后三次单击均通过，整套 `PASS` |
+| 未验证项 | ① 点击事件由本进程放进事件队列，没有经过窗口服务器（不做系统级注入）；本应用不在前台、真实鼠标点在非激活面板上时窗口服务器如何投递首次点击，需主人真机确认；② 屏幕锁定时场景只打印“单击打开卡片 未验证”并跳过，不计为通过（本轮验收时屏幕未锁定，场景完整执行）；编辑窗口无法取得 key 时 ②③ 打印“未验证”跳过；③ 剪贴板历史卡片与文字卡片同一构造路径，未单独点击；④ 其他 e2e 场景仍用 `Card::click()` 直接调用处理函数，只有本场景走真实事件分发 |
+
 ### 正式实现从未或只部分被测试执行的系统接口与适配（清单，本轮不补测）
 
 | 端口 / 适配 | 正式实现位置 | 测试用的替身 | 未被执行的风险 | 建议的补测方式 |
