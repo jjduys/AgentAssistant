@@ -201,26 +201,20 @@ fn open_latest_text_and_restore(e: &E2e) -> E2eResult {
         return Err(format!("只有一个标签时标签栏应可见，实际 {tab_bar:?}"));
     }
 
-    // 最小化的前提是窗口已真正显示到屏幕上（任务单 15 实测：打开后立即 miniaturize 时，应用激活与
-    // 窗口上屏尚未完成——遮挡状态不含 Visible、isActive=false——AppKit 会静默丢弃这次最小化）。
-    // 所以先等“已上屏”这一状态，再最小化并等“已最小化”状态，不用固定短等待。
-    let on_screen = e.wait_until(5.0, |_| {
-        window
-            .occlusionState()
-            .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
-    });
-    if on_screen {
+    // 最小化以“已最小化”状态为准（任务单 15 实测）：窗口刚打开、应用激活与上屏尚在进行时
+    // （解锁环境 isActive=false、遮挡状态不含 Visible），AppKit 会静默丢弃这次最小化，之后也不会补做；
+    // 稍后再请求即生效（解锁环境约 0.5 秒后、锁屏环境约 1 秒后实测均可）。所以按状态等待，
+    // 未生效就重新请求，最多 5 秒；仍不生效才记未验证。
+    let mut minimized = false;
+    for _ in 0..10 {
         window.miniaturize(None);
-        ensure!(
-            e.wait_until(5.0, |_| window.isMiniaturized()),
-            "窗口已上屏时最小化应生效（遮挡状态 {:?}）",
-            window.occlusionState()
-        );
-    } else {
-        e.unverified(
-            "窗口最小化后再次打开应恢复",
-            "窗口 5 秒内未上屏（遮挡状态不含 Visible），无法最小化",
-        );
+        if e.wait_until(0.5, |_| window.isMiniaturized()) {
+            minimized = true;
+            break;
+        }
+    }
+    if !minimized {
+        e.unverified("窗口最小化后再次打开应恢复", "5 秒内多次请求最小化均未生效");
     }
     e.app(editor::open_latest);
     ensure!(
