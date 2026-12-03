@@ -29,3 +29,20 @@ unverified_verdict() {
   print -u2 "已知环境下确需放行时设 AARS_ALLOW_UNVERIFIED=1（仍会列出）。"
   return 1
 }
+
+# screen_is_locked [ioreg 输出]：登录会话屏幕是否锁定（`ioreg -n Root -d1 -a` 里 CGSSessionScreenIsLocked 为 true）。
+# 不给参数时实时读取 ioreg；给参数时解析该文本（自测用）。锁定返回 0，否则返回 1。
+screen_is_locked() {
+  local text=${1-$(ioreg -n Root -d1 -a 2>/dev/null)}
+  local rest=${text#*CGSSessionScreenIsLocked}
+  [[ "$rest" != "$text" && "${rest[1,40]}" == *"<true/>"* ]]
+}
+
+# screen_lock_notice [ioreg 输出]：屏幕锁定时向标准错误醒目提示先解锁（任务单 15）；未锁定时不输出。
+# 只提示，不改变“存在未验证项即不通过”的规则。总是返回 0。
+screen_lock_notice() {
+  screen_is_locked "$@" || return 0
+  print -u2 "\n!!! 屏幕已锁定：依赖 key 窗口的 e2e 断言会降级为未验证项，本次验收将判为不通过。"
+  print -u2 "!!! 请先解锁屏幕再运行；已知环境下确需放行时设 AARS_ALLOW_UNVERIFIED=1（仍会列出未验证项）。"
+  return 0
+}

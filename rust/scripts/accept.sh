@@ -17,6 +17,8 @@ CORE=agentassistant-core
 PASSED=()
 # 未验证项（环境降级）规则：存在即默认不通过，AARS_ALLOW_UNVERIFIED=1 放行（见 lib-unverified.sh）。
 source "$RUST_DIR/scripts/lib-unverified.sh"
+# 开始前检测屏幕是否锁定：锁定时醒目提示先解锁（不改变“存在未验证项即不通过”的规则）。
+screen_lock_notice
 
 step() {
   local name=$1; shift

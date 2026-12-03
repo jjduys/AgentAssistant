@@ -2,7 +2,8 @@
 # 自测：验收脚本对“未验证项”的判定规则（复审3-2）。
 #   1) 输出里没有未验证行 -> 通过；
 #   2) 有一个降级项（固定前缀行）-> 默认判为不通过，并在清单里列出；
-#   3) 同样的输出加 AARS_ALLOW_UNVERIFIED=1 -> 放行，仍醒目列出。
+#   3) 同样的输出加 AARS_ALLOW_UNVERIFIED=1 -> 放行，仍醒目列出；
+#   4) 锁屏检测：锁定时醒目提示先解锁，未锁定时不提示，且不改变以上规则（任务单 15）。
 # 用法：zsh rust/scripts/test-unverified-rule.sh
 set -uo pipefail
 HERE="${0:A:h}"
@@ -27,5 +28,16 @@ report=$( unset AARS_ALLOW_UNVERIFIED; UNVERIFIED=(); collect_unverified "$degra
 
 report=$( AARS_ALLOW_UNVERIFIED=1; UNVERIFIED=(); collect_unverified "$degraded"; unverified_verdict 2>&1 )
 [[ "$report" == *"模拟降级项｜屏幕已锁定"* && "$report" == *"AARS_ALLOW_UNVERIFIED"* ]] && print "  ok   放行时仍醒目列出" || { print -u2 "  FAIL 放行时应列出降级项：$report"; failed=1; }
+
+# 锁屏检测（任务单 15）：accept.sh 开始时检测屏幕是否锁定，锁定时醒目提示先解锁；不改变上面的判定规则。
+locked_ioreg=$'<dict>\n\t<key>CGSSessionScreenIsLocked</key>\n\t<true/>\n</dict>'
+unlocked_ioreg=$'<dict>\n\t<key>CGSSessionOnConsoleKey</key>\n\t<true/>\n</dict>'
+( screen_is_locked "$locked_ioreg" ); check "锁屏输出判为锁定" 0 $?
+( screen_is_locked "$unlocked_ioreg" ); check "未锁屏输出判为未锁定" 1 $?
+notice=$( screen_lock_notice "$locked_ioreg" 2>&1 )
+[[ "$notice" == *"屏幕已锁定"* && "$notice" == *"解锁"* ]] && print "  ok   锁屏时醒目提示先解锁" || { print -u2 "  FAIL 锁屏时应提示先解锁：$notice"; failed=1; }
+notice=$( screen_lock_notice "$unlocked_ioreg" 2>&1 )
+[[ -z "$notice" ]] && print "  ok   未锁屏时不提示" || { print -u2 "  FAIL 未锁屏时不应提示：$notice"; failed=1; }
+( unset AARS_ALLOW_UNVERIFIED; UNVERIFIED=(); screen_lock_notice "$locked_ioreg" >/dev/null 2>&1; collect_unverified "$degraded"; unverified_verdict >/dev/null 2>&1 ); check "锁屏提示不改变判定规则" 1 $?
 
 exit $failed
