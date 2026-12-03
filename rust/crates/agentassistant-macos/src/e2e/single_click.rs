@@ -10,8 +10,9 @@
 //! 2. 本应用在前台、另一个编辑窗口是 key 窗口（吊栏不是 key），单击图片卡片的缩略图；
 //! 3. 同 2，单击文字卡片底部的文件名标签（已打开的文档切到它的标签）。
 //!
-//! 环境降级：屏幕锁定，或无法让编辑窗口取得 key（第 2、3 种的前提）时，经 `E2e::unverified` 以固定前缀行报告“未验证”并跳过对应单击，
-//! 不算通过：验收脚本默认因此判不通过（见 `VALIDATION.md`）。
+//! 环境降级（按条目）：无法让编辑窗口取得 key（第 2、3 种的前提，屏幕锁定时即如此）时，经 `E2e::unverified`
+//! 以固定前缀行报告“未验证”并只跳过对应单击；第 1 种不依赖 key，锁屏时照常执行并断言。
+//! 未验证项不算通过：验收脚本默认因此判不通过（见 `VALIDATION.md`）。
 
 use agentassistant_core::shelf_policy::{Point, TriggerCorner};
 use objc2::rc::Retained;
@@ -39,10 +40,8 @@ const TEXT_CARD: &str = "单击打开.md";
 const IMAGE_CARD: &str = "单击打开.png";
 
 pub fn run(e: &mut E2e) -> E2eResult {
-    if e.screen_locked() {
-        e.unverified("单击打开卡片", "屏幕已锁定，窗口服务器不投递点击");
-        return Ok(());
-    }
+    // 锁屏时不整体跳过（任务单 15）：合成点击在本进程内投递，锁屏下同样到达卡片；
+    // 只有确实依赖编辑窗口取得 key 的第 2、3 种单击按条目降级（见 `single_click_opens`）。
     let result = scenarios(e);
     cleanup(e);
     result

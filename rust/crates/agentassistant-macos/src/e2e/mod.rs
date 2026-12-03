@@ -201,7 +201,12 @@ impl E2e {
     ///
     /// 锁屏时窗口服务器不让任何窗口成为 key 窗口，依赖“成为 key”的断言要降级（只验证面板声明了
     /// `canBecomeKeyWindow` 且已请求）；解锁后才做完整断言。读取失败按“未锁定”处理。
+    /// 环境变量 `AARS_E2E_ASSUME_LOCKED=1` 时按“已锁定”处理：在解锁环境里检查各场景的锁屏降级路径
+    /// 是否按条目降级（任务单 15）；依赖真实 key 状态的判断仍读真实窗口状态。
     pub fn screen_locked(&self) -> bool {
+        if std::env::var_os("AARS_E2E_ASSUME_LOCKED").is_some_and(|v| v == "1") {
+            return true;
+        }
         let Ok(output) = std::process::Command::new("ioreg")
             .args(["-n", "Root", "-d1", "-a"])
             .output()
