@@ -265,3 +265,52 @@ fn shelf_frame_follows_the_trigger_corner_and_defaults_to_top_left() {
         (10.0, 29.0, 1420.0, 84.0)
     );
 }
+
+// ───────── 任务单 16：⌃⌥Return 打开吊栏默认展示的最新卡片（用户故事 85）─────────
+
+/// 足够宽、能放下 7 张卡片的吊栏宽度（卡片条可用宽度 = 吊栏宽 − 两侧折叠预留 76×2 − 添加按钮 40）。
+const WIDE_SHELF: f64 = 1400.0;
+
+#[test]
+fn default_shown_cards_are_the_newest_seven_old_to_new_regardless_of_shelf_state() {
+    let fx = Fixture::new("default-shown-nine");
+    let mut history = Vec::new();
+    for i in 1..=9 {
+        fx.write(&format!("f{i}.md"), "x");
+        history.push((format!("f{i}.md"), -100 + i as i64));
+    }
+    let entries: Vec<(&str, i64)> = history.iter().map(|(n, o)| (n.as_str(), *o)).collect();
+    fx.seed_history(&entries);
+    let assistant = fx.open();
+    assert_eq!(
+        assistant.shelf_default_shown(WIDE_SHELF).unwrap(),
+        ["f3.md", "f4.md", "f5.md", "f6.md", "f7.md", "f8.md", "f9.md"]
+    );
+}
+
+#[test]
+fn default_shown_cards_follow_how_many_fit_and_are_empty_without_recent_files() {
+    let fx = Fixture::new("default-shown-narrow");
+    for name in ["a.md", "b.md", "c.md", "d.md"] {
+        fx.write(name, "x");
+    }
+    fx.seed_history(&[("a.md", -40), ("b.md", -30), ("c.md", -20), ("d.md", -10)]);
+    let assistant = fx.open();
+    // 少于 7 张时全部默认展示。
+    assert_eq!(
+        assistant.shelf_default_shown(WIDE_SHELF).unwrap(),
+        ["a.md", "b.md", "c.md", "d.md"]
+    );
+    // 吊栏窄到只放得下 2 张（可用宽 = 560 − 192 = 368：(368 − 16 + 24) / 136 = 2.76 → 2）：最新的 2 张。
+    assert_eq!(
+        assistant.shelf_default_shown(560.0).unwrap(),
+        ["c.md", "d.md"]
+    );
+
+    let empty = Fixture::new("default-shown-empty");
+    assert!(empty
+        .open()
+        .shelf_default_shown(WIDE_SHELF)
+        .unwrap()
+        .is_empty());
+}
