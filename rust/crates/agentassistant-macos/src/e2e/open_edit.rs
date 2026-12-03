@@ -545,10 +545,13 @@ fn became_key_updates_order(e: &E2e) -> E2eResult {
     window.makeKeyAndOrderFront(None);
     let is_latest =
         |app: &mut crate::app::App| names_in(app).last().map(String::as_str) == Some("p.png");
-    if !e.wait_until(1.5, is_latest) {
-        // 本环境无法激活本应用（无登录会话时窗口不会真的成为 key）：改为发出系统在窗口成为
-        // key 时会发的同一条通知，仍然经过窗口代理走完整条记录访问的路径。
-        println!("e2e: 窗口未能真正成为 key，改发 NSWindowDidBecomeKeyNotification");
+    if e.screen_locked() || !e.wait_until(1.5, is_latest) {
+        // 本环境无法让窗口真的成为 key（屏幕锁定等）：改为发出系统在窗口成为 key 时会发的同一条
+        // 通知，仍经过窗口代理走完整条记录访问的路径；“真实成为 key”这一前提登记为未验证（任务单 15）。
+        e.unverified(
+            "窗口成为前台后访问顺序更新（真实成为 key）",
+            "窗口未能真正成为 key，改发 NSWindowDidBecomeKeyNotification",
+        );
         // SAFETY: 常量字符串由 AppKit 导出。
         let name = unsafe { objc2_app_kit::NSWindowDidBecomeKeyNotification };
         let window_object: &objc2::runtime::AnyObject = &window;
