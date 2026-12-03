@@ -19,6 +19,7 @@ mod quit;
 mod screenshot;
 mod settings;
 mod shelf_cards;
+mod single_click;
 mod skeleton;
 mod sleep;
 mod trigger;
@@ -87,6 +88,7 @@ const SCENARIOS: &[Scenario] = &[
     ("设置保存经真实试注册", hotkey_probe::run),
     ("菜单、关于、退出保护", menus::run),
     ("模态期间事件泵", modal::run),
+    ("单击吊栏卡片即打开", single_click::run),
 ];
 
 /// 整体超时。
