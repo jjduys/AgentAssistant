@@ -333,7 +333,9 @@ fn press_plus(e: &E2e, from: &objc2_app_kit::NSWindow) {
 fn plus_creates_markdown_note(e: &E2e) -> E2eResult {
     let _ = std::fs::remove_file(e.root().files_dir().join("未命名.md"));
     let _ = std::fs::remove_file(e.root().files_dir().join("未命名 2.md"));
-    let note = e.app(|app| app.editors.window("note.txt")).ok_or("应有 note.txt 窗口")?;
+    let note = e
+        .app(|app| app.editors.window("note.txt"))
+        .ok_or("应有 note.txt 窗口")?;
     let before = tabs_of(&note).len();
     let selected = |win: &objc2_app_kit::NSWindow| {
         win.tabGroup()
@@ -361,7 +363,10 @@ fn plus_creates_markdown_note(e: &E2e) -> E2eResult {
             i + 1,
             before + i + 1,
             tabs_of(&win).len(),
-            tabs_of(&win).iter().map(|t| t.title().to_string()).collect::<Vec<_>>()
+            tabs_of(&win)
+                .iter()
+                .map(|t| t.title().to_string())
+                .collect::<Vec<_>>()
         );
         ensure!(
             tabs_of(&win).iter().any(|t| std::ptr::eq(&**t, &*note)),

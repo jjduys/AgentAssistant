@@ -282,5 +282,8 @@ fn plus_style_default_markdown_note_avoids_existing_names_without_prompt() {
     }
     // 最新者成为吊栏最新卡片
     let view = f.assistant.shelf_view().unwrap();
-    assert_eq!(view.cards.last().map(|c| c.name.as_str()), Some("未命名 3.md"));
+    assert_eq!(
+        view.cards.last().map(|c| c.name.as_str()),
+        Some("未命名 3.md")
+    );
 }
