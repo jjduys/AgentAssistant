@@ -14,6 +14,7 @@ mod clipboard;
 mod menus;
 mod modal;
 mod open_edit;
+mod quit;
 mod screenshot;
 mod settings;
 mod shelf_cards;
@@ -258,12 +259,18 @@ fn is_under_temp_dir(path: &std::path::Path) -> bool {
 }
 
 /// `--e2e` 入口。输入：启动参数。输出：进程退出码（0 通过、1 失败）。
+/// `--e2e-quit` 转入 [`quit::main`]：成功时进程由 AppKit 真实退出，不经这里返回。
 pub fn main(opts: LaunchOptions) -> ExitCode {
-    std::thread::spawn(|| {
-        std::thread::sleep(WATCHDOG);
+    let watchdog = if opts.e2e_quit {
+        quit::WATCHDOG
+    } else {
+        WATCHDOG
+    };
+    std::thread::spawn(move || {
+        std::thread::sleep(watchdog);
         eprintln!(
             "AgentAssistantRS e2e: FAIL: 超时（{} 秒）",
-            WATCHDOG.as_secs()
+            watchdog.as_secs()
         );
         std::process::exit(1);
     });
@@ -287,6 +294,15 @@ pub fn main(opts: LaunchOptions) -> ExitCode {
     };
     let root = DataRoot::new(root_path);
 
+    if opts.e2e_quit {
+        // 真实退出不会回到这里清理临时目录，所以要求外层脚本提供（并负责删除）数据根。
+        if temp.is_some() {
+            println!("AgentAssistantRS e2e-quit: FAIL: 需要 --data-dir（由外层脚本创建并清理）");
+            return ExitCode::FAILURE;
+        }
+        return quit::main(root);
+    }
+
     let outcome = run_scenarios(root);
     drop(temp);
     match outcome {
@@ -301,8 +317,9 @@ pub fn main(opts: LaunchOptions) -> ExitCode {
     }
 }
 
-/// 装配 App 并依次运行场景；无论成败都卸载 App（移除菜单栏图标、注销快捷键）。
-fn run_scenarios(root: DataRoot) -> Result<(), String> {
+/// 以 e2e 配置装配真实 App 并安装为单例。输入：隔离数据根。
+/// 输出：场景上下文与激活观察者（观察者须与上下文同生命周期）。调用方负责最终 `app::uninstall`。
+fn assemble(root: DataRoot) -> Result<(E2e, ActivationObserver), String> {
     let mtm = MainThreadMarker::new().ok_or("e2e 必须在主线程运行")?;
     let nsapp = NSApplication::sharedApplication(mtm);
     nsapp.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
@@ -315,14 +332,20 @@ fn run_scenarios(root: DataRoot) -> Result<(), String> {
     app::with_app(crate::trigger::park_pointer_for_e2e);
 
     let activations = Rc::new(Cell::new(0));
-    let _observer = ActivationObserver::install(activations.clone());
-    let mut ctx = E2e {
+    let observer = ActivationObserver::install(activations.clone());
+    let ctx = E2e {
         mtm,
         root,
         clock,
         activations,
     };
     ctx.spin(0.2);
+    Ok((ctx, observer))
+}
+
+/// 装配 App 并依次运行场景；无论成败都卸载 App（移除菜单栏图标、注销快捷键）。
+fn run_scenarios(root: DataRoot) -> Result<(), String> {
+    let (mut ctx, _observer) = assemble(root)?;
     let mut result = Ok(());
     for (name, scenario) in SCENARIOS {
         // 每个场景从真实时间起步，消除场景间的受控时钟顺序依赖。

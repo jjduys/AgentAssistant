@@ -59,10 +59,15 @@ pub fn check_quit(app: &mut App) -> QuitCheck {
 }
 
 /// 退出应用（右键菜单“退出 AgentAssistant”）：先做退出检查，通过才请求系统退出。
-/// （系统退出会再次询问应用委托，那时 App 正被占用，委托答复 TerminateLater，借用释放后重检再答复系统。）
+///
+/// 请求退出必须放到借用之外（审查 N1）：本动作由事件泵 tick 在 App 借用内调用，若就地 `terminate:`，
+/// 应用委托借不到 App 只能答复 TerminateLater，而 `terminate:` 会在模态运行循环里同步等待答复、
+/// 借用永不释放；tick 定时器正处在自己的回调里，不会再触发，延后重检也就永远不执行——应用卡死。
+/// 改为登记延后任务：tick 释放借用后再 `terminate:`，委托借到 App 按退出保护重检并当场答复。
 pub fn quit(app: &mut App) {
     if check_quit(app) == QuitCheck::Allowed {
-        NSApplication::sharedApplication(app.mtm).terminate(None);
+        let mtm = app.mtm;
+        super::defer(move || NSApplication::sharedApplication(mtm).terminate(None));
     }
 }
 

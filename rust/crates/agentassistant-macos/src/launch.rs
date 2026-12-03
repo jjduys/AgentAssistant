@@ -1,4 +1,4 @@
-//! 启动参数：`--data-dir <路径>`（或 `--data-dir=<路径>`）、`--show`、`--e2e`。
+//! 启动参数：`--data-dir <路径>`（或 `--data-dir=<路径>`）、`--show`、`--e2e`、`--e2e-quit`。
 //! 未识别的参数忽略（LaunchServices 可能附带 `-psn_…` 等参数）。
 
 use std::ffi::OsString;
@@ -17,6 +17,9 @@ pub struct LaunchOptions {
     /// `--e2e`：运行端到端测试后退出。只在 `e2e` feature 构建里存在；正式构建忽略该参数。
     #[cfg(feature = "e2e")]
     pub e2e: bool,
+    /// `--e2e-quit`：e2e 的“经右键菜单真实退出”模式（隐含 `--e2e`），由外层脚本判定进程是否按时退出。
+    #[cfg(feature = "e2e")]
+    pub e2e_quit: bool,
 }
 
 impl LaunchOptions {
@@ -37,6 +40,9 @@ impl LaunchOptions {
             #[cfg(feature = "e2e")]
             if text == "--e2e" {
                 opts.e2e = true;
+            } else if text == "--e2e-quit" {
+                opts.e2e = true;
+                opts.e2e_quit = true;
             }
         }
         Ok(opts)

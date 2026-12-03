@@ -77,6 +77,7 @@ step "Info.plist 校验"              plist_checks
 step "构建 e2e 测试包"              env AARS_E2E=1 zsh scripts/build-app.sh
 step "正式包不含 e2e"               zsh scripts/check-release-no-e2e.sh "$BIN"
 step "e2e"                          run_e2e
+step "e2e：经右键菜单真实退出"     zsh scripts/e2e-quit.sh "$E2E_BIN"
 step "隔离数据根启动冒烟"           launch_smoke
 
 print "\n验收通过："

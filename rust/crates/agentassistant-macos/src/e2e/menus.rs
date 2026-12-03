@@ -3,7 +3,8 @@
 //! 断言读取真实 muda/NSMenu 对象与应用委托：右键菜单完整顺序与标题（含快捷键与“（全局快捷键不可用）”后缀、
 //! 状态行 tooltip）、应用主菜单结构、“关于”文案（非交互模式记录）、退出保护两种情况（经应用委托的
 //! `applicationShouldTerminate`，与 ⌘Q 同一路径）、关闭最后窗口不退出、Reopen 展开吊栏、`--show`。
-//! 真实退出、真实模态“关于”窗口、Finder 打开存储目录列入人工清单。
+//! 经右键菜单退出时退出保护仍生效（真实菜单项动作）；“经菜单真实退出”在子进程里验证（`--e2e-quit`，
+//! 见 `e2e/quit.rs` 与 `scripts/e2e-quit.sh`）。真实模态“关于”窗口、Finder 打开存储目录列入人工清单。
 
 use std::os::unix::fs::PermissionsExt;
 
@@ -34,6 +35,7 @@ pub fn run(e: &mut E2e) -> E2eResult {
     quit_protection_save_failure(e)?;
     busy_borrow_terminate(e)?;
     busy_borrow_close(e)?;
+    menu_quit_protection(e)?;
     window_lifecycle(e)?;
     show_option(e)?;
     Ok(())
@@ -463,6 +465,62 @@ fn busy_borrow_close(e: &E2e) -> E2eResult {
         e.wait_until(2.0, |app| !app.editors.has_window("busy-close2.txt"));
     }
     result
+}
+
+/// 经右键菜单“退出 AgentAssistant”的真实菜单项动作退出时（审查 N1 修复后退出改在借用之外请求），
+/// 退出保护照常生效：睡眠切换中静默取消；编辑窗口保存失败时提示并取消、窗口保留。
+/// 取消后进程继续运行——若误放行，进程会真实退出，整套 e2e 打印不出 PASS，验收判失败。
+fn menu_quit_protection(e: &E2e) -> E2eResult {
+    let job = e
+        .app(|app| app.assistant.begin_sleep_refresh())
+        .ok_or("应能开始睡眠刷新任务")?;
+    let _ = dialogs::take_recorded();
+    super::quit::click_quit_item(e)?;
+    e.spin(0.5);
+    ensure!(
+        dialogs::take_recorded().is_empty(),
+        "睡眠切换中经菜单退出应静默取消（不提示）"
+    );
+    let outcome = job.run();
+    let _ = e.app(|app| app.assistant.finish_sleep(outcome));
+
+    e.clear_files()?;
+    e.seed_file("menu-quit.txt", "原文")?;
+    e.app(|app| editor::open_file(app, "menu-quit.txt"));
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.has_window("menu-quit.txt")),
+        "应打开 menu-quit.txt 的编辑窗口"
+    );
+    let dir = e.root().files_dir();
+    let set_mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode));
+    let result = menu_quit_save_failure(e, &set_mode);
+    let _ = set_mode(0o755);
+    if let Some(window) = e.app(|app| app.editors.window("menu-quit.txt")) {
+        window.performClose(None);
+        e.wait_until(2.0, |app| !app.editors.has_window("menu-quit.txt"));
+    }
+    result
+}
+
+fn menu_quit_save_failure(e: &E2e, set_mode: &dyn Fn(u32) -> std::io::Result<()>) -> E2eResult {
+    set_mode(0o555).map_err(|err| err.to_string())?;
+    let view = e
+        .app(|app| app.editors.text_view("menu-quit.txt"))
+        .ok_or("menu-quit.txt 应有文本窗口")?;
+    view.setString(&objc2_foundation::NSString::from_str("改了但存不下"));
+    view.didChangeText();
+    let _ = dialogs::take_recorded();
+    super::quit::click_quit_item(e)?;
+    e.spin(0.5);
+    ensure!(
+        dialogs::take_recorded().contains(&"有文件保存失败，已取消退出。".to_string()),
+        "经菜单退出且保存失败时应提示“有文件保存失败，已取消退出。”"
+    );
+    ensure!(
+        e.app(|app| app.editors.has_window("menu-quit.txt")),
+        "经菜单退出被取消后窗口应保留"
+    );
+    Ok(())
 }
 
 fn busy_close_save_failure(e: &E2e, set_mode: &dyn Fn(u32) -> std::io::Result<()>) -> E2eResult {
