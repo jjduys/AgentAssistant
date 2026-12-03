@@ -49,7 +49,7 @@ define_class!(
         }
 
         /// 标签栏“＋”（原生“新建标签”）经响应链送到窗口代理；这里只入队，由事件泵处理。
-        /// 任务单 13 在 `super::new_tab_requested` 里接上“新建 Markdown 笔记并在新标签打开”。
+        /// 事件泵经 `super::new_tab_requested` 接上“新建 Markdown 笔记并在新标签打开”。
         #[unsafe(method(newWindowForTab:))]
         fn new_window_for_tab(&self, _sender: Option<&AnyObject>) {
             super::push_card_action(super::CardAction::NewTab);

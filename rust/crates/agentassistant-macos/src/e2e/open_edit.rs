@@ -36,6 +36,7 @@ fn scenarios(e: &mut E2e) -> E2eResult {
     open_latest_text_and_restore(e)?;
     open_image_preview(e)?;
     tabs_share_one_window_group(e)?;
+    plus_creates_markdown_note(e)?;
     same_file_single_window(e)?;
     edit_saves_to_disk(e)?;
     hot_reload_when_clean(e)?;
@@ -303,12 +304,79 @@ fn tabs_share_one_window_group(e: &E2e) -> E2eResult {
     );
     // 关闭一个标签：只关视图，文件与吊栏仍在
     close_window(e, "tab2.txt")?;
+    // 关闭后等几个事件泵周期，确认已关闭的标签不会“复活”成幽灵标签（任务单 13 排查出的缺陷）。
+    e.spin(0.3);
     ensure!(tabs_of(&note).len() == 2, "关闭后标签组应剩 2 个");
     ensure!(
         e.root().files_dir().join("tab2.txt").exists()
             && shelf_names(e).contains(&"tab2.txt".to_string()),
         "关闭标签不应删除文件或移出吊栏"
     );
+    Ok(())
+}
+
+/// 经原生“新建标签”动作触发：把标签栏“＋”按钮发出的选择子 `newWindowForTab:`
+/// 发给窗口响应链上的窗口代理（与按钮动作同一选择子，不调用业务函数）。
+/// 注：`NSApplication sendAction:to:from:` 走完整响应链时 AppKit 会额外凭空生成标签，
+/// 与真实按钮路径不符，故只验证窗口→代理这一段；按钮本身的真实点击列入未验证。
+fn press_plus(e: &E2e, from: &objc2_app_kit::NSWindow) {
+    from.makeKeyAndOrderFront(None);
+    e.spin(0.1);
+    let delegate = from.delegate().expect("编辑窗口应有代理");
+    let obj: &objc2::runtime::AnyObject = delegate.as_ref();
+    // SAFETY: 代理实现了 newWindowForTab:（tabs_share_one_window_group 已断言可响应）。
+    unsafe { objc2::msg_send![obj, newWindowForTab: Option::<&objc2::runtime::AnyObject>::None] }
+}
+
+/// 任务单 13：“＋”新建 Markdown 笔记——默认名“未命名”、MD 模板、不弹命名框、成为最新、
+/// 在同一标签组的新标签打开并选中；连续两次按重名规则得到“未命名 2.md”。
+fn plus_creates_markdown_note(e: &E2e) -> E2eResult {
+    let _ = std::fs::remove_file(e.root().files_dir().join("未命名.md"));
+    let _ = std::fs::remove_file(e.root().files_dir().join("未命名 2.md"));
+    let note = e.app(|app| app.editors.window("note.txt")).ok_or("应有 note.txt 窗口")?;
+    let before = tabs_of(&note).len();
+    let selected = |win: &objc2_app_kit::NSWindow| {
+        win.tabGroup()
+            .and_then(|g| g.selectedWindow())
+            .map(|s| s.title().to_string())
+    };
+    for (i, expect) in ["未命名.md", "未命名 2.md"].into_iter().enumerate() {
+        let anchor = e.app(|app| app.editors.window("note.txt")).unwrap();
+        press_plus(e, &anchor);
+        wait_window(e, expect)?;
+        ensure!(
+            disk(e, expect) == "# 便签\n\n",
+            "{expect} 应以 MD 模板落盘，实际 {:?}",
+            disk(e, expect)
+        );
+        ensure!(
+            shelf_names(e).last().map(String::as_str) == Some(expect),
+            "{expect} 应是吊栏最新卡片，实际 {:?}",
+            shelf_names(e)
+        );
+        let win = e.app(|app| app.editors.window(expect)).unwrap();
+        ensure!(
+            tabs_of(&win).len() == before + i + 1,
+            "第 {} 次“＋”后标签组应有 {} 个标签，实际 {}（{:?}）",
+            i + 1,
+            before + i + 1,
+            tabs_of(&win).len(),
+            tabs_of(&win).iter().map(|t| t.title().to_string()).collect::<Vec<_>>()
+        );
+        ensure!(
+            tabs_of(&win).iter().any(|t| std::ptr::eq(&**t, &*note)),
+            "新标签应与原标签同组"
+        );
+        ensure!(
+            e.wait_until(1.5, |_| selected(&win).as_deref() == Some(expect)),
+            "新标签应被选中，实际 {:?}",
+            selected(&win)
+        );
+    }
+    for name in ["未命名.md", "未命名 2.md"] {
+        close_window(e, name)?;
+        e.app(|app| app.assistant.remove_file(name)).ok();
+    }
     Ok(())
 }
 

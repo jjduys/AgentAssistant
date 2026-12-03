@@ -236,8 +236,18 @@ pub fn open_file(app: &mut App, name: &str) {
     }
 }
 
-/// 标签栏“＋”被点：任务单 13 在这里新建 Markdown 笔记并在新标签打开。现在不做任何事。
-fn new_tab_requested(_app: &mut App) {}
+/// 标签栏“＋”被点：用核心的新建文档门面建 Markdown 笔记（名称为空即默认“未命名”，重名由
+/// 存储层避让；内容为 MD 模板；不弹命名框），核心已把它记为最新访问；刷新吊栏后经
+/// `open_file` 在同一标签组的新标签打开并选中。失败时弹错误提示。
+fn new_tab_requested(app: &mut App) {
+    match app.assistant.create_document("", "md") {
+        Ok(name) => {
+            refresh_shelf(app);
+            open_file(app, &name);
+        }
+        Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
+    }
+}
 
 /// 把新窗口合入已有编辑窗口的标签组（没有已开窗口则它自成一组），并保证标签栏可见。
 fn join_tab_group(app: &App, window: &NSWindow) {
@@ -393,6 +403,14 @@ pub(crate) fn on_became_key(name: &str) {
 pub(crate) fn on_will_close(name: &str) {
     with_app(|app| {
         if let Some(entry) = app.editors.windows.remove(name) {
+            // 已关闭的窗口对象还会留一个周期；先把它从标签组摘出，避免标签栏里出现幽灵标签。
+            if let Some(group) = entry.window.tabGroup() {
+                group.removeWindow(&entry.window);
+            }
+            entry
+                .window
+                .setTabbingMode(objc2_app_kit::NSWindowTabbingMode::Disallowed);
+            entry.window.orderOut(None);
             app.editors.closing.push(entry);
         }
     });

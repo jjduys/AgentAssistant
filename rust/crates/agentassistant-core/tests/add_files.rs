@@ -263,3 +263,24 @@ fn document_name_starting_with_dot_is_rejected_before_writing() {
     assert!(f.assistant.shelf_view().unwrap().cards.is_empty());
     assert!(f.assistant.create_document("a.b", "md").is_ok());
 }
+
+#[test]
+fn plus_style_default_markdown_note_avoids_existing_names_without_prompt() {
+    // “＋”新建笔记不经命名框：空名称 → 默认“未命名”，已有同名文件依次避让为“未命名 2”“未命名 3”。
+    let mut f = Fixture::new("add-plus-note");
+    let first = f.assistant.create_document("", "md").unwrap();
+    f.clock.advance(Duration::from_secs(1));
+    let second = f.assistant.create_document("", "md").unwrap();
+    f.clock.advance(Duration::from_secs(1));
+    let third = f.assistant.create_document("", "md").unwrap();
+    assert_eq!(
+        (first.as_str(), second.as_str(), third.as_str()),
+        ("未命名.md", "未命名 2.md", "未命名 3.md")
+    );
+    for name in [&first, &second, &third] {
+        assert_eq!(f.stored(name), "# 便签\n\n".as_bytes());
+    }
+    // 最新者成为吊栏最新卡片
+    let view = f.assistant.shelf_view().unwrap();
+    assert_eq!(view.cards.last().map(|c| c.name.as_str()), Some("未命名 3.md"));
+}
