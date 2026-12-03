@@ -4,14 +4,17 @@
 #   2) 二进制里没有 e2e 入口标志与核心 testing 替身的符号/字符串。
 # 用法：zsh rust/scripts/check-release-no-e2e.sh <二进制路径>
 # 只用隔离临时目录，绝不碰真实数据目录；被检查的进程最多存活 8 秒。
+# 传入的二进制应来自 lib-isolation.sh 的隔离副本（独立 bundle id）；数据根里预置测试专用快捷键，不注册真实组合。
 set -uo pipefail
 BIN="${1:?用法：check-release-no-e2e.sh <二进制路径>}"
+source "${0:A:h}/lib-isolation.sh"
 [[ -x "$BIN" ]] || { print -u2 "找不到可执行文件：$BIN"; exit 1; }
 
 root=$(mktemp -d "${TMPDIR:-/tmp}/aars-noe2e.XXXXXX")
 mkdir -p "$root/Files"
 print keep > "$root/Files/sentinel.txt"
 print keep > "$root/sentinel-root.txt"
+seed_test_hotkeys "$root"
 out="$root/out.log"
 failed=0
 

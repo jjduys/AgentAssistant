@@ -17,6 +17,11 @@ CORE=agentassistant-core
 PASSED=()
 # 未验证项（环境降级）规则：存在即默认不通过，AARS_ALLOW_UNVERIFIED=1 放行（见 lib-unverified.sh）。
 source "$RUST_DIR/scripts/lib-unverified.sh"
+# 正式二进制的隔离运行（独立偏好域 + 测试专用快捷键）与测试偏好域清理，见 lib-isolation.sh。
+source "$RUST_DIR/scripts/lib-isolation.sh"
+# 结束（含失败退出）时清理 e2e 与冒烟副本的偏好域残留，并删除正式包副本。
+SMOKE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/aars-release-copy.XXXXXX")
+trap 'cleanup_test_domains; rm -rf "$SMOKE_DIR"' EXIT
 # 开始前检测屏幕是否锁定：锁定时醒目提示先解锁（不改变“存在未验证项即不通过”的规则）。
 screen_lock_notice
 
@@ -70,10 +75,16 @@ run_e2e_quit() {
   return $code
 }
 
-# 以隔离数据根真实启动 .app：进程存活且生成存储目录后，发 SIGTERM 结束（最长 10 秒）。
+# 正式包的隔离副本（bundle id local.agentassistant.rs.smoke），供下面两个要启动正式二进制的检查使用。
+make_release_copy() {
+  RELEASE_COPY_BIN=$(isolated_release_copy "$APP" "$SMOKE_DIR") && [[ -x "$RELEASE_COPY_BIN" ]]
+}
+
+# 以隔离数据根真实启动正式二进制（隔离副本，测试专用快捷键）：进程存活且生成存储目录后，发 SIGTERM 结束（最长 10 秒）。
 launch_smoke() {
   local root; root=$(mktemp -d "${TMPDIR:-/tmp}/aars-smoke.XXXXXX")
-  AGENTASSISTANT_RS_HOME="$root/env-should-lose" "$BIN" --data-dir "$root" &
+  seed_test_hotkeys "$root"
+  AGENTASSISTANT_RS_HOME="$root/env-should-lose" "$RELEASE_COPY_BIN" --data-dir "$root" &
   local pid=$! ok=1
   for _ in {1..50}; do
     if [[ -d "$root/Files" ]]; then ok=0; break; fi
@@ -100,7 +111,8 @@ step "codesign --verify"            codesign --verify --strict --verbose=2 "$APP
 step "Info.plist 校验"              plist_checks
 step "构建 e2e 测试包"              env AARS_E2E=1 zsh scripts/build-app.sh
 step "e2e 包使用独立 bundle id"     e2e_plist_check
-step "正式包不含 e2e"               zsh scripts/check-release-no-e2e.sh "$BIN"
+step "正式包隔离副本（独立偏好域）" make_release_copy
+step "正式包不含 e2e"               zsh scripts/check-release-no-e2e.sh "$RELEASE_COPY_BIN"
 step "e2e"                          run_e2e
 step "e2e：经右键菜单真实退出"     run_e2e_quit
 step "隔离数据根启动冒烟"           launch_smoke
