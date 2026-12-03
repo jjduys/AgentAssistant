@@ -7,6 +7,8 @@
 //! 关闭后 `reload`（见 `settings_window.rs`）。
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use std::sync::OnceLock;
+
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 use agentassistant_core::settings::{
@@ -86,6 +88,22 @@ impl HotkeyPlan {
             ],
         }
     }
+}
+
+/// 本进程唯一的全局快捷键管理器：首次调用时创建（应在主线程），进程结束前不释放。
+///
+/// 输出：管理器；无法创建时返回中文原因（之后每次调用返回同一原因）。
+/// 为什么共用：global-hotkey 在 macOS 上每个管理器都向“应用事件目标”安装同一个 Carbon 处理函数，
+/// 同一进程里已有管理器时再 `GlobalHotKeyManager::new()` 会失败（实测 `No such process (os error 3)`）。
+/// 所以常驻注册（[`Hotkeys`]）与设置保存时的试注册（`ports::GlobalHotkeyProbe`）都必须用它。
+pub fn shared_manager() -> Result<&'static GlobalHotKeyManager, String> {
+    static MANAGER: OnceLock<Result<GlobalHotKeyManager, String>> = OnceLock::new();
+    MANAGER
+        .get_or_init(|| {
+            GlobalHotKeyManager::new().map_err(|e| format!("无法初始化全局快捷键：{e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 /// 设置里的快捷键 → global-hotkey 的按键；键码没有对应按键时为 `None`。
@@ -217,17 +235,16 @@ struct Binding {
     registered: bool,
 }
 
-/// 已注册的全局快捷键；析构时注销。
+/// 已注册的全局快捷键；析构时注销（管理器本身是进程共用的，见 [`shared_manager`]）。
 pub struct Hotkeys {
-    manager: GlobalHotKeyManager,
+    manager: &'static GlobalHotKeyManager,
     bindings: Vec<Binding>,
 }
 
 impl Hotkeys {
     /// 按计划逐个注册。单个注册失败不算错误（记为不可用）；管理器无法创建才返回错误。
     pub fn new(plan: &HotkeyPlan) -> Result<Self, String> {
-        let manager =
-            GlobalHotKeyManager::new().map_err(|e| format!("无法初始化全局快捷键：{e}"))?;
+        let manager = shared_manager()?;
         let mut hotkeys = Self {
             manager,
             bindings: Vec::new(),

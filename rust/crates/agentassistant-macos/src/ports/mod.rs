@@ -10,6 +10,8 @@ mod trash;
 
 #[cfg(feature = "e2e")]
 pub use command::e2e_power;
+#[cfg(feature = "e2e")]
+pub use hotkey_probe::GlobalHotkeyProbe;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -48,8 +50,9 @@ pub fn e2e_ports(clock: Arc<dyn Clock>, screenshot_dir: std::path::PathBuf) -> P
         screenshots: Rc::new(screenshot_env::SystemScreenshotEnv::isolated(
             screenshot_dir,
         )),
-        // 假的快捷键注册检查：e2e 保存设置时不去真实注册系统快捷键（默认快捷键可能正被其他应用占用）。
-        hotkeys: Rc::new(agentassistant_core::testing::FakeHotkeyProbe::default()),
+        // 快捷键试注册：只有测试专用组合（⌃⌥⌘F13–F16）真实试注册，其余视为可注册，
+        // e2e 保存设置时不去真实注册 ⌃⌥Space 等默认组合（可能正被正式版占用）。
+        hotkeys: Rc::new(hotkey_probe::E2eHotkeyProbe),
         ..system_ports()
     }
 }

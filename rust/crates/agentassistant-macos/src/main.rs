@@ -42,6 +42,10 @@ fn main() -> ExitCode {
         }
     };
     #[cfg(feature = "e2e")]
+    if opts.e2e_hold_hotkey {
+        return e2e::hold_hotkey_main();
+    }
+    #[cfg(feature = "e2e")]
     if opts.e2e {
         return e2e::main(opts);
     }

@@ -1,4 +1,5 @@
-//! 启动参数：`--data-dir <路径>`（或 `--data-dir=<路径>`）、`--show`、`--e2e`、`--e2e-quit`。
+//! 启动参数：`--data-dir <路径>`（或 `--data-dir=<路径>`）、`--show`、`--e2e`、`--e2e-quit`、
+//! `--e2e-hold-hotkey`（后三个只在 `e2e` feature 构建里存在）。
 //! 未识别的参数忽略（LaunchServices 可能附带 `-psn_…` 等参数）。
 
 use std::ffi::OsString;
@@ -20,6 +21,10 @@ pub struct LaunchOptions {
     /// `--e2e-quit`：e2e 的“经右键菜单真实退出”模式（隐含 `--e2e`），由外层脚本判定进程是否按时退出。
     #[cfg(feature = "e2e")]
     pub e2e_quit: bool,
+    /// `--e2e-hold-hotkey`：e2e 的“占用者”子进程——用自己的管理器占住一个测试专用组合，
+    /// 供 e2e 断言试注册把被其他注册者占用的组合判为占用（见 `e2e::hotkey_probe`）。不装配 App。
+    #[cfg(feature = "e2e")]
+    pub e2e_hold_hotkey: bool,
 }
 
 impl LaunchOptions {
@@ -43,6 +48,8 @@ impl LaunchOptions {
             } else if text == "--e2e-quit" {
                 opts.e2e = true;
                 opts.e2e_quit = true;
+            } else if text == "--e2e-hold-hotkey" {
+                opts.e2e_hold_hotkey = true;
             }
         }
         Ok(opts)

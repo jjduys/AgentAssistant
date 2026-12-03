@@ -11,6 +11,7 @@
 
 mod add_files;
 mod clipboard;
+mod hotkey_probe;
 mod menus;
 mod modal;
 mod open_edit;
@@ -45,6 +46,8 @@ use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSNotification, NSNotificat
 
 use crate::app::{self, App, AppConfig};
 use crate::launch::LaunchOptions;
+
+pub use hotkey_probe::hold_hotkey_main;
 
 /// 场景返回值：`Err` 为失败原因。
 pub type E2eResult = Result<(), String>;
@@ -81,6 +84,7 @@ const SCENARIOS: &[Scenario] = &[
     // 场景顺序不应影响结果（此前它必须排在吊栏卡片之前）。
     ("截图接收", screenshot::run),
     ("设置窗口", settings::run),
+    ("设置保存经真实试注册", hotkey_probe::run),
     ("菜单、关于、退出保护", menus::run),
     ("模态期间事件泵", modal::run),
 ];

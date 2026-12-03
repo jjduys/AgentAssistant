@@ -56,7 +56,7 @@ fn controls(e: &E2e) -> Result<Controls, String> {
         .ok_or_else(|| "设置窗口应已打开".to_string())
 }
 
-fn open_window(e: &E2e) -> Result<Controls, String> {
+pub(super) fn open_window(e: &E2e) -> Result<Controls, String> {
     let open = e
         .app(|app| app.menu.action_by_title("设置…"))
         .ok_or("右键菜单应有“设置…”")?;
@@ -64,12 +64,12 @@ fn open_window(e: &E2e) -> Result<Controls, String> {
     controls(e)
 }
 
-fn window_visible(e: &E2e) -> bool {
+pub(super) fn window_visible(e: &E2e) -> bool {
     e.app(|app| app.settings_window.window().is_some_and(|w| w.isVisible()))
 }
 
 /// 点击按钮（与鼠标点击同样走目标-动作）。
-fn click(button: &NSButton) {
+pub(super) fn click(button: &NSButton) {
     // SAFETY: 按钮的目标实现了对应动作，sender 传 nil 合法。
     unsafe { button.performClick(None) };
 }
