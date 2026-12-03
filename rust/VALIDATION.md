@@ -194,3 +194,24 @@
 - 先红证据：只加 e2e 场景、未实现时：`AgentAssistantRS e2e: FAIL: 单击卡片打开吊栏全部可见文件: 单击 f6.md 后应打开全部可见卡片 ["f3.md", "f4.md", "f5.md", "f6.md", "f7.md", "f8.md", "f9.md"]，实际窗口数 1`；核心测试先因 `visible_range`、`open_file_without_access` 不存在而编译失败。变异检验：去掉静默期判断后 e2e 失败于 `只有点中的 f6.md 应记访问，实际变化 ["f3.md", "f6.md"]`。
 - 未验证项：本环境屏幕锁定时，场景内“点中文件成为 key 窗口”降级为 `AARS-E2E-UNVERIFIED`（标签组成员、顺序、选中项、访问记录断言均照常执行，合成点击在锁屏下仍能投递到应用内窗口）；静默期用补发 `NSWindowDidBecomeKeyNotification` 验证，真实 key 切换在解锁环境才完整；既有“单击打开卡片”场景锁屏时仍整体未验证。真实鼠标经窗口服务器点击、标签栏真实渲染需主人实机确认。
 - 验收结果（本环境屏幕锁定）：`cargo test` 185 通过 / 0 失败；`zsh rust/scripts/accept.sh` 不加开关连续 3 次，16 步均通过，仅因 4 个未验证项判不通过（退出码 1）：单击打开卡片（锁屏）、吊栏展开后成为 key 窗口（锁屏）、批量打开点中文件成为 key 窗口（锁屏）、窗口最小化后再次打开应恢复（最小化不生效）；加 `AARS_ALLOW_UNVERIFIED=1` 对照 1 次，退出码 0 并列出同样 4 项。
+
+## 10. 任务单 15（复审遗留修复）与 16（⌃⌥Return 打开全部）（分支 `rust/t15-16`，基于 `233838d`）
+
+| 项 | 提交 | 测试 | 先红证据 |
+|---|---|---|---|
+| 15-1 最小化真实执行 | `b85e405`、`7bc6951` | `open_edit::open_latest_text_and_restore`：请求最小化后按 `isMiniaturized` 状态等待，未生效就重新请求（每次 0.5 秒，最多 5 秒），再断言“再次打开应恢复” | 修前：`AARS-E2E-UNVERIFIED: 窗口最小化后再次打开应恢复｜本环境最小化未生效`（解锁环境也出现）。根因见下 |
+| 15-2 锁屏单击按条目降级 | `2e940d9` | `single_click::run` 去掉整体跳过；新增 e2e 钩子 `AARS_E2E_ASSUME_LOCKED=1` | 修前（模拟锁屏）：`AARS-E2E-UNVERIFIED: 单击打开卡片｜屏幕已锁定，窗口服务器不投递点击`，三种单击都没执行；修后第 1 种照常执行并断言，第 2、3 种只在编辑窗口取不到 key 时记未验证 |
+| 15-3 漏报的降级路径 | `5811dc7` | `open_edit::became_key_updates_order` 降级时经 `E2e::unverified` 登记 | 修前（模拟锁屏）：只打印“改发 NSWindowDidBecomeKeyNotification”，清单为空；复审 `accept6.log:344` 同样只有这一行 |
+| 15-4 accept 开始检测锁屏 | `529eb9f` | `scripts/test-unverified-rule.sh` 新增 5 项（锁定/未锁定判定、提示文案、未锁定不提示、规则不变） | 修前 4 项 `command not found: screen_is_locked / screen_lock_notice`（退出码 127） |
+| 15-5 只有点中文件记访问（状态） | `1e5e126` | `single_click::only_user_selection_records_access`（单击路径、⌃⌥Return 路径共用）：应用退到后台并人为延迟 1.5 秒后，系统把随之打开的标签置为 key（发同一条通知）不记访问；在标签栏上合成点击该标签后只记它一次 | 修前：`卡顿 1.5 秒且应用在后台时，系统把随之打开的 f3.md 置为 key 不应记访问，实际变化 ["f3.md"]`。变异：判定恒为假 → “用户点击 f3.md 的标签后应只记它一次访问，实际变化 []”；恒为真 → “只有点中的 f6.md 应记访问，实际变化 [f3.md, f6.md]” |
+| 15-6 mouseUp 快照可见清单 | `1e5e126` | `single_click::run_visible` ⑤：翻到最旧一端后同步投递按下/抬起（事件泵其间不运行），随即加入 f10 并刷新吊栏，再执行打开 | 修前：`打开集合应是单击那一刻可见的 [f1..f7]（不受随后的吊栏刷新影响），实际 [f4..f10]` |
+| 15-7（可选）偏好域残留与正式二进制隔离 | `6367d4b` | `accept.sh` 结束（含失败）时删除 e2e 与 smoke 两个测试域；“正式包不含 e2e”“冒烟”改用正式包隔离副本（bundle id `local.agentassistant.rs.smoke`，数据根预置只含 ⌃⌥⌘F13/F14/F15 的 settings.json） | 修前两步直接启动 bundle id 为 `local.agentassistant.rs` 的正式包：读写正式版偏好域，并按默认设置试注册 ⌃⌥Space/⌃⌥Return/⌃⌥V |
+| 16 核心 | `488da15` | `shelf_cards::default_shown_cards_are_the_newest_seven_old_to_new_regardless_of_shelf_state`、`default_shown_cards_follow_how_many_fit_and_are_empty_without_recent_files` | 修前编译失败：`no method named shelf_default_shown` |
+| 16 外壳 | `32455ef` | e2e 场景“⌃⌥Return 打开吊栏默认展示的全部文件”（`e2e/latest_all.rs`，经 `hotkeys::trigger_for_e2e` 走热键同一处理函数）：收起 + 后台 + 按键后加入 f10 仍只开 f3–f9、顺序、选中 f9、只有 f9 记访问、15-5 状态判定；翻到最旧一端仍为默认 7 张；已开 f5 原位不重复；bad.txt 失败隔离；吊栏为空展开吊栏；剪贴板历史快捷键与“＋”仍只开单个 | 修前：`⌃⌥Return 后应打开默认展示的 7 张 [f3..f9]，实际窗口数 1` |
+
+- **最小化根因（核实复审判断）**：属测试时序，不是环境限制。解锁环境探针：`open_latest` 后立即 `miniaturize` 时 `isKeyWindow=false`、`NSApp.isActive=false`、遮挡状态 8192（不含 Visible），请求被 AppKit 静默丢弃，3 秒内也不补做；先等 0.5 秒再请求，0.3 秒内生效（`isActive=true`、遮挡 8194）。锁屏环境探针：等 1 秒后直接请求即生效（`isActive=false`、遮挡 8192）。所以条件不是“上屏/激活”，而是“窗口刚打开时那一次请求会被丢弃”；第一版以“遮挡状态含 Visible”为前提（`b85e405`）在锁屏下永不成立，`7bc6951` 改为按状态重试。
+- **“只有点中文件记访问”的新判定**：随批量打开的标签标记为“未经用户选中”；它成为 key 时，只有此刻它是所在标签组的选中标签（用户点标签、键盘切换、关闭相邻标签）才解除标记并记访问。批量打开在事件泵里执行（App 被占用），期间同步的 key 通知直接忽略；没有已开窗口时先建点中项的窗口，其余插在它左侧或追加到右侧（顺序不变），随之打开的标签从不成为可见的选中标签，事后迟到的 key 通知指向未选中窗口，不算。不用 `NSApp.currentEvent`：实测用户点击标签后，成为 key 是在随后的 AppKitDefined 事件里送达的。
+- **对规格的取舍**：右键菜单“打开最近访问文件”与 ⌃⌥Return 是同一处理函数，随之改为打开全部；吊栏为空但存储目录里有 3 天前的文件时沿用原行为打开最近的那一个。“截图导入后打开”在现有实现里只展开吊栏、不开窗口，没有单独的回归断言。
+- **验收（本轮全程屏幕锁定，`CGSSessionScreenIsLocked=true`）**：`cargo test` 187 通过 / 0 失败 / 1 忽略；e2e 19 个场景全部 ok。`zsh rust/scripts/accept.sh` 不加开关连续 3 次，17 步全部通过，开头均打印锁屏提示，结尾均因 8 个未验证项判不通过（退出码 1）；加 `AARS_ALLOW_UNVERIFIED=1` 对照 1 次退出码 0，列出同样 8 项。8 项全部依赖窗口真实成为 key：吊栏成为 key；窗口成为前台访问顺序更新；单击第 2、3 种（编辑窗口取得 key）；批量打开点中文件成为 key；⌃⌥Return 最新文件成为 key；用户点击标签后记访问（单击、⌃⌥Return 各 1）。最小化在锁屏下已真实执行，不再是未验证项。
+- **解锁环境实跑（锁屏前）**：最小化修复后 3/3 通过；单击路径 15-5、15-6 两次通过且无未验证项（标签点击真实成为 key 并记访问）。⌃⌥Return 路径在解锁环境的“最新文件成为 key”“点击标签后记访问”尚未实跑。
+- **遗留与风险**：① 锁屏环境下以 `performClose` 关闭一个从未显示过的标签（隐藏标签）后，它会在下一个事件周期重新出现在 `tabbedWindows` 里（`removeWindow`/`Disallowed`/`orderOut` 各种组合都无效，窗口自身 `tabGroup` 已为空），属 AppKit 状态，解锁环境未复现过；真实场景对应“在吊栏上对已作为隐藏标签打开的文件点 ×”，需主人实机看标签栏是否残留。② 单击卡片的快照取自卡片条视图层级（与 `Shelf::visible_card_names` 同一核心规则，两处实现）。③ 运行后 e2e 偏好域只剩空字典文件（cfprefsd 行为），无键残留。④ 解锁环境下请主人实机确认：吊栏翻到较早卡片后单击、⌃⌥Return（含应用在后台时）各一次，标签恰为对应 7 张、选中正确，再展开吊栏只有点中/最新那张移到最右；点击任一随之打开的标签后它才移到最右。
