@@ -307,6 +307,9 @@ impl Card {
         } else {
             let label =
                 NSTextField::wrappingLabelWithString(&NSString::from_str(&card.excerpt), mtm);
+            // wrappingLabel 默认可选中：点击会被它拿去开始选字（字段编辑器成为第一响应者），
+            // 卡片收不到 mouseDown/mouseUp，表现为“要点多次才能打开”（任务单 11）。摘录只用于展示。
+            label.setSelectable(false);
             label.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(
                 5.0,
                 unsafe { NSFontWeightRegular },
