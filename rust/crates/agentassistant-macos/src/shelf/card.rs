@@ -29,7 +29,7 @@ use objc2_foundation::{
     NSSize, NSString, NSURL,
 };
 
-use crate::editor::{push_card_action, CardAction};
+use crate::editor::{push_card_action, BatchOpen, CardAction};
 
 /// 开始拖出所需的鼠标移动距离（点）。
 const DRAG_THRESHOLD: f64 = 5.0;
@@ -216,9 +216,35 @@ impl CardView {
         Some(self.retain().into_super())
     }
 
-    /// 打开这张卡片的文件（点击）。
+    /// 单击（mouseUp）：在这一刻快照卡片条可见的卡片，连同点中的这张一起放进打开请求（任务单 15）；
+    /// 事件泵稍后按快照打开，其间吊栏刷新、滚动或数据变化都不影响这次打开的集合。
     fn activate(&self) {
-        push_card_action(CardAction::Open(self.ivars().name.clone()));
+        push_card_action(CardAction::Open(BatchOpen {
+            names: self.visible_names_now(),
+            selected: self.ivars().name.clone(),
+        }));
+    }
+
+    /// 此刻卡片条可视区内的卡片文件名，左旧右新（不含折叠在两侧的）。
+    /// 卡片条（父视图）的子视图按下标顺序就是全部卡片；可视区取其父视图（滚动视图的裁剪视图）的 bounds，
+    /// 可见区间由核心卡片条布局按卡片中点计算（与折叠计数同一规则）。卡片不在卡片条里时只含自己。
+    fn visible_names_now(&self) -> Vec<String> {
+        // SAFETY: 只读取视图层级（父视图、子视图与 bounds），不修改。
+        let strip = unsafe { self.superview() };
+        let clip = strip.as_ref().and_then(|s| unsafe { s.superview() });
+        let (Some(strip), Some(clip)) = (strip, clip) else {
+            return vec![self.ivars().name.clone()];
+        };
+        let names: Vec<String> = strip
+            .subviews()
+            .iter()
+            .filter_map(|v| v.downcast::<CardView>().ok())
+            .map(|card| card.ivars().name.clone())
+            .collect();
+        let bounds = clip.bounds();
+        let range =
+            ShelfStripLayout::visible_range(names.len(), bounds.size.width, bounds.origin.x);
+        names[range].to_vec()
     }
 
     /// 把这张卡片的文件移出（×）。

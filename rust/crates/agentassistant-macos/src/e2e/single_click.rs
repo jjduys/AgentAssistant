@@ -242,8 +242,9 @@ fn cleanup(e: &E2e) {
 // ───────────── 任务单 14：单击卡片打开吊栏当前显示的全部文件（用户故事 81–84）─────────────
 
 /// 本场景用到的全部文件名（清理用）。
-const VISIBLE_FILES: [&str; 10] = [
-    "f1.md", "f2.md", "f3.md", "f4.md", "f5.md", "f6.md", "f7.md", "f8.md", "f9.md", "bad.txt",
+const VISIBLE_FILES: [&str; 11] = [
+    "f1.md", "f2.md", "f3.md", "f4.md", "f5.md", "f6.md", "f7.md", "f8.md", "f9.md", "f10.md",
+    "bad.txt",
 ];
 
 /// 场景入口：单击一张卡片，吊栏当前可见的全部卡片按卡片顺序作为标签打开，点中的被选中，
@@ -322,6 +323,10 @@ fn visible_scenarios(e: &mut E2e) -> E2eResult {
         let window = e.app(|app| app.editors.window(&target)).unwrap();
         ensure!(window.isKeyWindow(), "点中的 {target} 应成为 key 窗口");
     }
+
+    // 任务单 15：只有点中文件记访问是基于状态的——卡顿、后台时系统把随之打开的标签置为 key 也不记；
+    // 用户明确点它的标签才记。
+    only_user_selection_records_access(e, &visible, &target, &nine)?;
 
     // ② 已有一个文件开着：不重复、保持原位。
     close_all(e);
@@ -450,6 +455,43 @@ fn visible_scenarios(e: &mut E2e) -> E2eResult {
     ensure!(
         dialogs::take_recorded().len() == 1,
         "点中的 bad.txt 失败应有一条提示"
+    );
+
+    // ⑤ 任务单 15：mouseUp 那一刻快照可见清单。翻到较早的卡片后单击，在事件泵执行打开之前吊栏刷新
+    // （新文件加入、卡片条重建并回到最新一端）：打开的仍是单击那一刻看到的那几张。
+    close_all(e);
+    prepare(e, &nine)?;
+    expand_shelf(e)?;
+    scroll_to_oldest(e)?;
+    let seen = e.app(|app| app.shelf.visible_card_titles());
+    ensure!(
+        seen.first().map(String::as_str) == Some("f1.md"),
+        "测试前提：翻到最旧一端后应能看到 f1.md，实际 {seen:?}"
+    );
+    let target = seen[seen.len() / 2].clone();
+    let (panel, at) = card_point(e, &target)?;
+    click_sync(&panel, at);
+    shelf_changes(e, "f10.md")?;
+    ensure!(
+        e.app(|app| app.shelf.visible_card_titles()) != seen,
+        "测试前提：刷新后吊栏可见卡片应已变化"
+    );
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.has_window(&target)),
+        "单击 {target} 后应打开它"
+    );
+    e.spin(0.5);
+    let mut known = nine.clone();
+    known.push("f10.md".into());
+    ensure!(
+        tab_names(e, &known) == seen,
+        "打开集合应是单击那一刻可见的 {seen:?}（不受随后的吊栏刷新影响），实际 {:?}",
+        tab_names(e, &known)
+    );
+    ensure!(
+        selected_name(e, &known).as_deref() == Some(target.as_str()),
+        "选中的标签应是点中的 {target}，实际 {:?}",
+        selected_name(e, &known)
     );
 
     // ④ 回归：⌃⌥Return（打开最近）与“＋”新建仍只开单个文件。
@@ -610,5 +652,187 @@ fn post_became_key(window: &NSWindow) {
     unsafe {
         objc2_foundation::NSNotificationCenter::defaultCenter()
             .postNotificationName_object(name, Some(object));
+    }
+}
+
+// ───────────── 任务单 15：批量打开的两项修正（两条打开路径共用的断言）─────────────
+
+/// 吊栏上名为 `name` 的卡片中部：所在窗口（吊栏面板）与窗口坐标。
+fn card_point(e: &E2e, name: &str) -> Result<(Retained<NSWindow>, NSPoint), String> {
+    let (panel, view) = e
+        .app(|app| {
+            let card = app.shelf.cards().iter().find(|c| c.title() == name)?;
+            let view: Retained<NSView> = card.view().into();
+            Some((view.window()?, view))
+        })
+        .ok_or(format!("吊栏上应有 {name} 的卡片"))?;
+    let bounds = view.bounds();
+    let local = NSPoint::new(bounds.size.width / 2.0, bounds.size.height / 2.0 + 6.0);
+    Ok((panel, view.convertPoint_toView(local, None)))
+}
+
+/// 一次单击：本进程内构造按下与抬起两个 NSEvent，立即依次经 `NSApplication sendEvent:` 同步分发
+/// （与事件循环分发同一入口，但不经事件队列，所以返回前事件泵不会运行，卡片动作仍在队列里）。
+fn click_sync(window: &NSWindow, in_window: NSPoint) {
+    let nsapp = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
+    let now = NSProcessInfo::processInfo().systemUptime();
+    for (kind, at, pressure) in [
+        (NSEventType::LeftMouseDown, now, 1.0),
+        (NSEventType::LeftMouseUp, now + 0.08, 0.0),
+    ] {
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,
+            in_window,
+            NSEventModifierFlags::empty(),
+            at,
+            window.windowNumber(),
+            None,
+            0,
+            1,
+            pressure,
+        )
+        .expect("构造鼠标事件");
+        nsapp.sendEvent(&event);
+    }
+}
+
+/// 指针停在卡片条左边缘（触发边缘自动滚动，与真人翻看更早的卡片相同），直到滚到最旧一端。
+fn scroll_to_oldest(e: &E2e) -> E2eResult {
+    let strip = e.app(|app| app.shelf.strip_screen_rect());
+    let edge = Point {
+        x: strip.x + 10.0,
+        y: strip.y + strip.height / 2.0,
+    };
+    for _ in 0..200 {
+        if e.app(|app| app.shelf.scroll_offset()) <= 0.0 {
+            return Ok(());
+        }
+        e.app(|app| app.shelf.auto_scroll_toward(edge));
+    }
+    Err("卡片条应能滚到最旧一端".into())
+}
+
+/// 吊栏数据变化：新增一个更新的文件并按最新内容刷新吊栏（卡片条重建、回到最新一端）。
+fn shelf_changes(e: &E2e, name: &str) -> E2eResult {
+    e.seed_file(name, &format!("# {name}\n正文"))?;
+    e.advance_clock(1.0);
+    e.app(|app| app.assistant.touch_file(name))
+        .map_err(|err| format!("记访问 {name} 失败：{err}"))?;
+    e.app(crate::editor::refresh_shelf);
+    Ok(())
+}
+
+/// 在本组标签栏上点击 `name` 的标签（用户明确切换标签）：标签栏在当前选中窗口的标题栏里，
+/// 各标签等宽排在 `NSTabBarTrackView` 内；命中视图须为标签按钮。输出：点击所在窗口与命中视图类名。
+fn click_tab(e: &E2e, name: &str, known: &[String]) -> Result<String, String> {
+    let tabs = tab_names(e, known);
+    let index = tabs
+        .iter()
+        .position(|n| n == name)
+        .ok_or(format!("{name} 应在标签组里，实际 {tabs:?}"))?;
+    let host = e
+        .app(|app| {
+            let any = known.iter().find_map(|n| app.editors.window(n))?;
+            any.tabGroup()?.selectedWindow()
+        })
+        .ok_or("应有选中的编辑标签")?;
+    fn find(view: &NSView, suffix: &str) -> Option<Retained<NSView>> {
+        if view.class().name().to_string_lossy().ends_with(suffix) {
+            return Some(objc2::Message::retain(view));
+        }
+        view.subviews().iter().find_map(|sub| find(&sub, suffix))
+    }
+    let content = host.contentView().ok_or("编辑窗口应有内容视图")?;
+    // SAFETY: 取内容视图的父视图（窗口边框视图），只读遍历其子视图。
+    let frame_view = unsafe { content.superview() }.ok_or("内容视图应有父视图")?;
+    let track = find(&frame_view, "NSTabBarTrackView").ok_or("标签栏应可见")?;
+    let b = track.bounds();
+    let width = b.size.width / tabs.len() as f64;
+    let local = NSPoint::new(
+        b.origin.x + width * (index as f64 + 0.5),
+        b.origin.y + b.size.height / 2.0,
+    );
+    let in_window = track.convertPoint_toView(local, None);
+    let hit = frame_view
+        .hitTest(frame_view.convertPoint_fromView(in_window, None))
+        .map(|v| v.class().name().to_string_lossy().into_owned())
+        .unwrap_or_default();
+    click_once(e, &host, in_window);
+    Ok(hit)
+}
+
+/// 状态判定（任务单 15，用户故事 83/86）：批量打开后，
+/// 1) 应用退到后台、再人为延迟 1.5 秒（超过旧实现的 1 秒时间窗，模拟机器卡顿时系统迟到的 key 通知），
+///    系统把随之打开的标签置为 key（发出系统同一条 `NSWindowDidBecomeKeyNotification`）——不记访问；
+/// 2) 用户在标签栏上点击该标签（本进程内合成的真实点击）——记一次访问。
+///
+/// 输入：本次打开的集合、点中项、场景里全部文件名。屏幕锁定或窗口取不到 key 时第 2 步记未验证。
+fn only_user_selection_records_access(
+    e: &E2e,
+    opened: &[String],
+    selected: &str,
+    known: &[String],
+) -> E2eResult {
+    let other = opened
+        .iter()
+        .find(|n| *n != selected)
+        .cloned()
+        .ok_or("测试前提：应有随之打开的文件")?;
+    let window = e
+        .app(|app| app.editors.window(&other))
+        .ok_or(format!("{other} 应已作为标签打开"))?;
+    let before = access_stamps(e);
+    settle_inactive(e);
+    e.spin(1.5);
+    post_became_key(&window);
+    e.spin(0.3);
+    ensure!(
+        changed(&before, &access_stamps(e)).is_empty(),
+        "卡顿 1.5 秒且应用在后台时，系统把随之打开的 {other} 置为 key 不应记访问，实际变化 {:?}",
+        changed(&before, &access_stamps(e))
+    );
+
+    let nsapp = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
+    #[allow(deprecated)] // `activate()` 需要 macOS 14
+    nsapp.activateIgnoringOtherApps(true);
+    e.wait_until(2.0, |_| nsapp.isActive());
+    let hit = click_tab(e, &other, known)?;
+    ensure!(
+        hit.ends_with("NSTabButton"),
+        "标签栏上 {other} 的位置应命中标签按钮，实际 {hit}"
+    );
+    ensure!(
+        eventually(e, 1.5, || selected_name(e, known).as_deref()
+            == Some(other.as_str())),
+        "点击 {other} 的标签后应选中它，实际 {:?}",
+        selected_name(e, known)
+    );
+    if !e.wait_until(1.5, |_| window.isKeyWindow()) {
+        e.unverified(
+            "用户点击标签后该文件记访问",
+            "窗口无法成为 key（屏幕锁定等）",
+        );
+        return Ok(());
+    }
+    ensure!(
+        eventually(e, 1.0, || changed(&before, &access_stamps(e))
+            == vec![other.clone()]),
+        "用户点击 {other} 的标签后应只记它一次访问，实际变化 {:?}",
+        changed(&before, &access_stamps(e))
+    );
+    Ok(())
+}
+
+/// 反复推进事件循环直到条件成立或超时（条件里可以调用 `e.app`，与 [`E2e::wait_until`] 不同）。
+fn eventually(e: &E2e, timeout: f64, mut cond: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(timeout);
+    loop {
+        if cond() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        e.spin(0.05);
     }
 }

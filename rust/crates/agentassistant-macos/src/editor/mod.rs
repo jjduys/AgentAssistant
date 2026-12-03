@@ -12,7 +12,7 @@
 mod window;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use agentassistant_core::assistant::OpenTarget;
@@ -32,8 +32,6 @@ use window::{Built, EditorDelegate};
 pub const SAVE_DEBOUNCE: Duration = Duration::from_millis(350);
 /// 无改动窗口检查磁盘变化的间隔。
 const RELOAD_INTERVAL: Duration = Duration::from_millis(500);
-/// 随单击卡片追加的标签的静默期：窗口在此期间被动成为 key（首个窗口必须显示）不记访问。
-const QUIET_PERIOD: Duration = Duration::from_secs(1);
 /// 关闭被保存失败拦下时的提示。
 const CLOSE_BLOCKED: &str = "文件尚未保存，窗口将保留。请检查存储目录和可用空间，然后重试。";
 /// 移出前保存失败的提示。
@@ -41,11 +39,20 @@ const REMOVE_BLOCKED: &str = "当前修改保存失败，请先处理编辑窗�
 
 // ───────────────────────────── 卡片动作队列 ─────────────────────────────
 
-/// 卡片鼠标事件产生的待处理动作。
+/// 一次批量打开（单击卡片、⌃⌥Return 共用，任务单 14–16）：触发那一刻快照下来的打开集合与点中项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchOpen {
+    /// 打开集合，左旧右新（单击卡片：mouseUp 那一刻卡片条可见的卡片；⌃⌥Return：吊栏默认展示的卡片）。
+    pub names: Vec<String>,
+    /// 点中项：最后被选中、成为 key，且唯一记访问的文件（单击的卡片；⌃⌥Return 为最新文件）。
+    pub selected: String,
+}
+
+/// 卡片鼠标事件（及 ⌃⌥Return）产生的待处理动作。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CardAction {
-    /// 点击卡片：打开文件。
-    Open(String),
+    /// 批量打开：把快照里的文件作为标签打开，选中点中项。
+    Open(BatchOpen),
     /// 点击 ×：移出到废纸篓。
     Remove(String),
     /// 卡片被拖出且被其他应用接收：记录访问。
@@ -152,14 +159,15 @@ pub struct Editors {
     /// 已关闭、等下个周期再释放的窗口（不在窗口自己的回调里销毁它）。
     closing: Vec<EditorWindow>,
     last_reload: Option<Instant>,
-    /// 以“不选中”方式追加的标签：到期时刻前，它成为 key 不记访问（任务单 14，用户故事 83）。
-    quiet: HashMap<String, Instant>,
+    /// 随批量打开一并打开、尚未经用户选中的标签（任务单 15，用户故事 83）：它成为 key 时只有
+    /// 用户选中了它才解除标记并记访问，系统自动置为 key 不算（见 [`selected_by_user`]）。
+    unselected: HashSet<String>,
 }
 
 impl Editors {
-    /// 该文件的窗口是否仍在“静默期”（随单击卡片一并打开、尚未被用户主动选中）。
-    fn is_quiet(&self, name: &str) -> bool {
-        self.quiet.get(name).is_some_and(|t| Instant::now() < *t)
+    /// 该文件的标签是否仍“未经用户选中”。
+    fn is_unselected(&self, name: &str) -> bool {
+        self.unselected.contains(name)
     }
 
     /// 该文件是否已有窗口。
@@ -302,8 +310,9 @@ pub fn open_latest(app: &mut App) {
     }
 }
 
-/// 已有窗口：记录访问、恢复并置前。
+/// 已有窗口：记录访问、恢复并置前（被明确打开，即视为用户已选中）。
 fn reuse_window(app: &mut App, name: &str) {
+    app.editors.unselected.remove(name);
     if let Err(error) = app.assistant.touch_file(name) {
         eprintln!("访问记录保存失败：{error}");
     }
@@ -317,19 +326,20 @@ fn reuse_window(app: &mut App, name: &str) {
 /// 核心已打开文件（并记录访问）：复用窗口或新建窗口，收起吊栏并激活本应用。
 fn present(app: &mut App, target: OpenTarget) {
     let name = target.name().to_string();
+    app.editors.unselected.remove(&name);
     app.shelf.hide();
     activate_app(app.mtm);
     if let Some(window) = app.editors.window(&name) {
         bring_to_front(&window);
         return;
     }
-    add_tab(app, &target, true);
+    add_tab(app, &target, true, None);
 }
 
 /// 建窗口并合入标签组、登记到窗口表。输入：已打开的目标；`select` 为真时选中并置前，
-/// 为假时只追加标签（不选中、不成为 key；组内没有别的窗口时它自成一组，只能显示）。
-/// 不选中的窗口登记“静默期”，其间成为 key 不记访问（见 [`Editors::is_quiet`]）。
-fn add_tab(app: &mut App, target: &OpenTarget, select: bool) {
+/// 为假时只加标签（不选中、不成为 key；组内没有别的窗口时它自成一组，只能显示）；
+/// `before` 给出时插在该标签紧左侧，否则追加到标签组末尾。
+fn add_tab(app: &mut App, target: &OpenTarget, select: bool, before: Option<&NSWindow>) {
     let name = target.name().to_string();
     let built = match target {
         OpenTarget::Text { name, path, text } => {
@@ -339,12 +349,10 @@ fn add_tab(app: &mut App, target: &OpenTarget, select: bool) {
     };
     let entry = EditorWindow::from_built(built);
     let first = app.editors.windows.is_empty();
-    if !select {
-        app.editors
-            .quiet
-            .insert(name.clone(), Instant::now() + QUIET_PERIOD);
+    match before {
+        Some(anchor) => anchor.addTabbedWindow_ordered(&entry.window, NSWindowOrderingMode::Below),
+        None => join_tab_group(app, &entry.window),
     }
-    join_tab_group(app, &entry.window);
     if select || first {
         bring_to_front(&entry.window);
     }
@@ -359,31 +367,39 @@ fn add_tab(app: &mut App, target: &OpenTarget, select: bool) {
     app.editors.windows.insert(name, entry);
 }
 
-/// 单击卡片：把吊栏当前显示的全部卡片按卡片顺序作为标签打开（任务单 14）。
-/// 未开的依次追加到标签组末尾（不记访问、不选中）；已开的保持原位；点中的文件走正常打开
-/// （记一次访问），最后选中并置前、成为 key。逐个打开，失败只提示该文件，不影响其余。
-/// 输入：点中的托管文件名。
-fn open_clicked_with_visible(app: &mut App, clicked: &str) {
-    let mut names = app.shelf.visible_card_names();
+/// 批量打开（单击卡片与 ⌃⌥Return 共用，任务单 14–16）：按快照里的顺序把文件作为标签打开。
+/// 未开的按吊栏顺序加入标签组（不选中；点中项以外的不记访问，并标记为“未经用户选中”）；
+/// 已开的保持原位；点中项走正常打开（记一次访问），最后选中并置前、成为 key。
+/// 逐个打开，失败只提示该文件，不影响其余。输入：触发那一刻的快照（之后吊栏怎么变都不影响）。
+///
+/// 没有已开的编辑窗口时，先建点中项的窗口（组里第一个、也是唯一被显示的窗口），点中项左侧的文件依次插在
+/// 它紧左侧、右侧的追加到末尾，顺序仍与吊栏一致；这样随之打开的标签从不成为选中标签，系统也就不会把它们
+/// 置为 key（任务单 15：应用在后台时，先显示的窗口会在激活完成前保持选中，迟到的 key 通知会指向它）。
+/// 已有标签组时，未开的全部按吊栏顺序追加到末尾。
+fn open_batch(app: &mut App, batch: BatchOpen) {
+    let BatchOpen {
+        mut names,
+        selected,
+    } = batch;
+    let clicked = selected.as_str();
     if !names.iter().any(|n| n == clicked) {
-        // 卡片条在单击后又被刷新时，至少保证点中的文件被打开。
-        names = vec![clicked.to_string()];
+        // 防御：快照里没有点中项时只打开它。
+        names = vec![selected.clone()];
     }
     let was_open = app.editors.has_window(clicked);
-    for name in &names {
-        if app.editors.has_window(name) {
+    let mut anchor = None;
+    let clicked_first = app.editors.windows.is_empty();
+    if clicked_first && open_tab(app, clicked, true, None) {
+        anchor = app.editors.window(clicked);
+    }
+    let clicked_at = names.iter().position(|n| n == clicked).unwrap_or(0);
+    for (index, name) in names.iter().enumerate() {
+        // 已开的不重复；点中项已先试过（失败也只提示一次）。
+        if app.editors.has_window(name) || (clicked_first && name == clicked) {
             continue;
         }
-        let is_clicked = name == clicked;
-        let opened = if is_clicked {
-            app.assistant.open_file(name)
-        } else {
-            app.assistant.open_file_without_access(name)
-        };
-        match opened {
-            Ok(target) => add_tab(app, &target, false),
-            Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
-        }
+        let before = anchor.as_deref().filter(|_| index < clicked_at);
+        open_tab(app, name, name == clicked, before);
     }
     if !app.editors.has_window(clicked) {
         // 点中的文件打开失败：其余照常已开，重新展开吊栏（与单个打开失败一致）。
@@ -395,6 +411,30 @@ fn open_clicked_with_visible(app: &mut App, clicked: &str) {
         activate_app(app.mtm);
         if let Some(window) = app.editors.window(clicked) {
             bring_to_front(&window);
+        }
+    }
+}
+
+/// 批量打开中的一个文件：点中项记访问，其余不记并标记为“未经用户选中”；以不选中方式加入标签组
+/// （`before` 见 [`add_tab`]）。失败只提示该文件。输出：是否已打开。
+fn open_tab(app: &mut App, name: &str, is_clicked: bool, before: Option<&NSWindow>) -> bool {
+    let opened = if is_clicked {
+        app.assistant.open_file(name)
+    } else {
+        app.assistant.open_file_without_access(name)
+    };
+    match opened {
+        Ok(target) => {
+            if !is_clicked {
+                // 先标记再建窗口：建窗口时系统可能立即把它置为 key。
+                app.editors.unselected.insert(name.to_string());
+            }
+            add_tab(app, &target, false, before);
+            true
+        }
+        Err(error) => {
+            dialogs::show_error(app.mtm, &error.to_string());
+            false
         }
     }
 }
@@ -462,20 +502,53 @@ pub(crate) fn on_should_close(name: &str, window: &NSWindow) -> bool {
     }
 }
 
-/// 窗口成为前台：记录访问（随单击卡片追加、仍在静默期的标签除外）。
+/// 窗口成为前台：记录访问（原版“窗口成为前台即记访问”）。例外（任务单 15）：随批量打开一并打开、
+/// 尚未经用户选中的标签，只有用户选中了它（成为 key 时它是标签组的选中标签，见 [`selected_by_user`]）
+/// 才解除标记并记访问；系统自动置为 key（批量打开过程中、事后迟到的 key 通知）不记，标记保留。
+/// 判定基于窗口状态，与时间、机器速度、应用是否在前台无关。
 pub(crate) fn on_became_key(name: &str) {
     with_app(|app| {
-        if app.editors.has_window(name) && !app.editors.is_quiet(name) {
-            if let Err(error) = app.assistant.touch_file(name) {
-                eprintln!("访问记录保存失败：{error}");
+        if !app.editors.has_window(name) {
+            return;
+        }
+        if app.editors.is_unselected(name) {
+            let selected = app
+                .editors
+                .window(name)
+                .is_some_and(|w| selected_by_user(&w));
+            if !selected {
+                return;
             }
+            app.editors.unselected.remove(name);
+        }
+        if let Err(error) = app.assistant.touch_file(name) {
+            eprintln!("访问记录保存失败：{error}");
         }
     });
+}
+
+/// 这次“成为 key”是否是用户选中了这个标签：该窗口此刻是它所在标签组的选中标签。
+///
+/// 为什么这样判定（任务单 15，基于状态而非时间窗）：
+/// - 批量打开在事件泵里执行（App 被占用），其间同步发生的“成为 key”在 [`on_became_key`] 里直接被忽略；
+/// - 批量打开结束时选中的是点中项，随之打开的标签都是未选中（隐藏）的标签。系统事后迟到的 key 通知
+///   （应用在后台、机器卡顿、激活完成）指向的是已不再选中的窗口，按此判定不算；
+/// - 隐藏的标签只有经用户操作（点击标签栏、键盘切换标签、关闭相邻标签）才会成为选中标签；
+///   本应用代码里明确打开它（单击它的卡片、⌃⌥V 等）走 `reuse_window` / `present`，已先解除标记。
+///
+/// 不用 `NSApp.currentEvent`：实测用户点击标签后，“成为 key”是在随后的 AppKitDefined 事件里送达的，
+/// 不在那次鼠标事件之内。
+fn selected_by_user(window: &NSWindow) -> bool {
+    match window.tabGroup().and_then(|g| g.selectedWindow()) {
+        Some(selected) => std::ptr::eq(&*selected, window),
+        None => true,
+    }
 }
 
 /// 窗口已关闭：从表里移除（窗口对象留到下个周期再释放）。
 pub(crate) fn on_will_close(name: &str) {
     with_app(|app| {
+        app.editors.unselected.remove(name);
         if let Some(entry) = app.editors.windows.remove(name) {
             // 已关闭的窗口对象还会留一个周期；先把它从标签组摘出，避免标签栏里出现幽灵标签。
             if let Some(group) = entry.window.tabGroup() {
@@ -510,7 +583,7 @@ pub fn tick(app: &mut App) {
 
     for action in take_card_actions() {
         match action {
-            CardAction::Open(name) => open_clicked_with_visible(app, &name),
+            CardAction::Open(batch) => open_batch(app, batch),
             CardAction::Remove(name) => remove_file(app, &name),
             CardAction::NewTab => new_tab_requested(app),
             CardAction::DragAccepted(name) => {
