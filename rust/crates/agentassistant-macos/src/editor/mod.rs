@@ -357,11 +357,9 @@ pub fn remove_file(app: &mut App, name: &str) {
     refresh_shelf(app);
 }
 
-/// 吊栏可见时按最新内容刷新（内容不变不重建）。
+/// 按最新内容刷新吊栏数据（内容不变不重建）。吊栏收起时也更新：新建 / 移出后，
+/// 下次展开无需额外动作即显示新卡片且排在最新位置；吊栏正显示则立即可见。
 pub(crate) fn refresh_shelf(app: &mut App) {
-    if !app.shelf.is_visible() {
-        return;
-    }
     if let Ok(view) = app.assistant.shelf_view() {
         app.shelf.update(&view);
     }

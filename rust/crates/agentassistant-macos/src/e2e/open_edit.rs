@@ -378,8 +378,38 @@ fn plus_creates_markdown_note(e: &E2e) -> E2eResult {
     };
     for (i, expect) in ["未命名.md", "未命名 2.md"].into_iter().enumerate() {
         let anchor = e.app(|app| app.editors.window("note.txt")).unwrap();
+        // 复审3-4：第 1 次在吊栏收起时“＋”，第 2 次在吊栏显示时“＋”；两种状态下吊栏数据都要立即更新。
+        let shelf_shown = i == 1;
+        if shelf_shown {
+            e.app(actions::show_shelf);
+            ensure!(
+                e.wait_until(1.0, |app| app.shelf.is_visible()),
+                "应先展开吊栏"
+            );
+        } else {
+            ensure!(
+                !e.app(|app| app.shelf.is_visible()),
+                "第 1 次“＋”前吊栏应收起"
+            );
+        }
+        let rebuilds = e.app(|app| app.shelf.rebuild_count());
         press_plus(e, &anchor);
         wait_window(e, expect)?;
+        ensure!(
+            e.wait_until(1.0, |app| app
+                .shelf
+                .card_titles()
+                .last()
+                .map(String::as_str)
+                == Some(expect)),
+            "“＋”新建后吊栏数据应立即含最新卡片 {expect}（吊栏{}），实际 {:?}",
+            if shelf_shown { "显示中" } else { "收起" },
+            e.app(|app| app.shelf.card_titles())
+        );
+        ensure!(
+            e.app(|app| app.shelf.rebuild_count()) > rebuilds,
+            "“＋”新建后吊栏应已重建卡片条"
+        );
         ensure!(
             disk(e, expect) == "# 便签\n\n",
             "{expect} 应以 MD 模板落盘，实际 {:?}",
