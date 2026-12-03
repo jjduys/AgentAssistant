@@ -39,8 +39,16 @@ plist_checks() {
   [[ $(plutil -extract LSMinimumSystemVersion raw "$plist") == 13.0 ]] || { print -u2 "最低系统版本不是 13.0"; return 1; }
 }
 
+# e2e 测试包的 bundle id 必须是独立的 e2e 域（复审3-1）。
+e2e_plist_check() {
+  local plist="$RUST_DIR/build/AgentAssistant2-e2e.app/Contents/Info.plist"
+  [[ $(plutil -extract CFBundleIdentifier raw "$plist") == local.agentassistant.rs.e2e ]] || { print -u2 "e2e 包 CFBundleIdentifier 不是 local.agentassistant.rs.e2e"; return 1; }
+}
+
 run_e2e() {
   local out
+  # 每次运行前清空 e2e 自己的偏好域（只清 .e2e 域，绝不碰正式版 local.agentassistant.rs）。
+  defaults delete local.agentassistant.rs.e2e 2>/dev/null
   # perl alarm 作外部时限（macOS 自带，不依赖 coreutils timeout）；程序内另有 90 秒看门狗。
   out=$(perl -e 'alarm shift; exec @ARGV' 120 "$E2E_BIN" --e2e 2>&1); local code=$?
   print -r -- "$out"
@@ -75,6 +83,7 @@ step "构建 .app"                    zsh scripts/build-app.sh
 step "codesign --verify"            codesign --verify --strict --verbose=2 "$APP"
 step "Info.plist 校验"              plist_checks
 step "构建 e2e 测试包"              env AARS_E2E=1 zsh scripts/build-app.sh
+step "e2e 包使用独立 bundle id"     e2e_plist_check
 step "正式包不含 e2e"               zsh scripts/check-release-no-e2e.sh "$BIN"
 step "e2e"                          run_e2e
 step "e2e：经右键菜单真实退出"     zsh scripts/e2e-quit.sh "$E2E_BIN"

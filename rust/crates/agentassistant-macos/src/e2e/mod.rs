@@ -15,6 +15,7 @@ mod hotkey_probe;
 mod menus;
 mod modal;
 mod open_edit;
+mod prefs;
 mod quit;
 mod screenshot;
 mod settings;
@@ -68,6 +69,7 @@ type Scenario = (&'static str, fn(&mut E2e) -> E2eResult);
 
 /// 场景注册表，按顺序执行；新场景追加在末尾。
 const SCENARIOS: &[Scenario] = &[
+    ("偏好域隔离", prefs::run),
     ("骨架与示踪弹", skeleton::run),
     ("永不睡眠", sleep::run),
     ("永不睡眠菜单原地更新", sleep::run_in_place),
@@ -280,6 +282,12 @@ pub fn main(opts: LaunchOptions) -> ExitCode {
         );
         std::process::exit(1);
     });
+
+    // 偏好域隔离（复审3-1）：只能以 e2e 独立 bundle id 运行，并先清空 e2e 自己的偏好域。
+    if let Err(reason) = prefs::reset_own_domain() {
+        println!("AgentAssistantRS e2e: FAIL: 偏好域隔离: {reason}");
+        return ExitCode::FAILURE;
+    }
 
     // 隔离数据根：显式 --data-dir，否则新建临时目录（结束时删除）。
     // 场景会直接删除存储目录里的文件（`clear_files`），所以显式 --data-dir 必须在系统临时目录之下。
