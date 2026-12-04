@@ -25,6 +25,7 @@ mod quit;
 mod screenshot;
 mod settings;
 mod shelf_cards;
+mod shelf_focus;
 mod single_click;
 mod skeleton;
 mod sleep;
@@ -104,6 +105,7 @@ const SCENARIOS: &[Scenario] = &[
     ("中文输入法组字期间不跳字", ime::run),
     ("经吊栏卡片打开后真实输入法组字上屏", ime_focus::run),
     ("输入诊断追踪", trace::run),
+    ("组字时展开吊栏不抢焦点", shelf_focus::run_composing),
 ];
 
 /// 整体超时。

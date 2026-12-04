@@ -66,7 +66,7 @@ fn key_code(c: char) -> u16 {
 }
 
 /// 在本进程内构造一次按下与抬起，放进本应用事件队列（不投递到系统事件流），再推进事件循环分发。
-fn press(e: &E2e, mtm: MainThreadMarker, c: char) {
+pub(super) fn press(e: &E2e, mtm: MainThreadMarker, c: char) {
     let nsapp = NSApplication::sharedApplication(mtm);
     for down in [true, false] {
         let event = CGEvent::new_keyboard_event(None, key_code(c), down)
@@ -78,14 +78,14 @@ fn press(e: &E2e, mtm: MainThreadMarker, c: char) {
     e.spin(KEY_GAP);
 }
 
-fn type_keys(e: &E2e, mtm: MainThreadMarker, keys: &str) {
+pub(super) fn type_keys(e: &E2e, mtm: MainThreadMarker, keys: &str) {
     for c in keys.chars() {
         press(e, mtm, c);
     }
 }
 
 /// 窗口是否为 key 且本应用是前台应用。
-fn focused(mtm: MainThreadMarker, window: &NSWindow) -> bool {
+pub(super) fn focused(mtm: MainThreadMarker, window: &NSWindow) -> bool {
     NSApplication::sharedApplication(mtm).isActive() && window.isKeyWindow()
 }
 

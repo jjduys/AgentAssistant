@@ -89,6 +89,22 @@ fn handle(app: &mut App, event: TrayIconEvent) {
     }
 }
 
+#[cfg(feature = "e2e")]
+/// e2e 专用触发入口：以一次菜单栏图标左键抬起事件调用托盘事件的同一处理函数（[`handle`]），
+/// 不合成真实鼠标事件。
+pub fn left_click_for_e2e(app: &mut App) {
+    handle(
+        app,
+        TrayIconEvent::Click {
+            id: tray_icon::TrayIconId::new("e2e"),
+            position: tray_icon::dpi::PhysicalPosition::new(0.0, 0.0),
+            rect: tray_icon::Rect::default(),
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+        },
+    );
+}
+
 /// 模板图：一根横杆下挂两张卡片（只用 alpha，系统按明暗模式着色）。
 fn template_icon() -> Icon {
     let size = ICON_SIZE;

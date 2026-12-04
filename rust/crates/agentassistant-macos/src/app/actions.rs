@@ -4,6 +4,8 @@
 use objc2_app_kit::{NSApplication, NSWorkspace};
 use objc2_foundation::{NSString, NSURL};
 
+use agentassistant_core::shelf_policy::{Rect, ShelfView};
+
 use super::App;
 use crate::dialogs;
 
@@ -23,10 +25,21 @@ pub fn show_shelf(app: &mut App) {
             let frame = app
                 .assistant
                 .shelf_frame(crate::shelf::visible_frame(app.mtm));
-            app.shelf.present(frame, &view);
+            present_shelf(app, frame, &view);
         }
         Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
     }
+}
+
+/// 按展开前的键盘焦点展开吊栏（快捷键、菜单栏图标、触发角共用，规格 v1.6）：
+/// 本应用持有键盘焦点的编辑窗口正在组字时，吊栏照常显示但不成为 key 窗口；其余情况成为 key。
+/// 输入：吊栏窗口位置与卡片视图。
+pub fn present_shelf(app: &mut App, frame: Rect, view: &ShelfView) {
+    let composing = app
+        .editors
+        .key_editor(app.mtm)
+        .is_some_and(|(_, composing)| composing);
+    app.shelf.present(frame, view, !composing);
 }
 
 /// 收起吊栏。

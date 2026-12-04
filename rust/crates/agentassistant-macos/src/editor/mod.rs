@@ -185,6 +185,17 @@ impl Editors {
             .map(|(name, _)| name.clone())
     }
 
+    /// 本应用持有键盘焦点的编辑窗口（`NSApp.keyWindow` 是某个编辑 / 预览窗口时）及其是否正在组字
+    /// （文本视图有标记文本）。键盘焦点在吊栏、其他窗口或其他应用时为 `None`（规格 v1.6）。
+    pub fn key_editor(&self, mtm: MainThreadMarker) -> Option<(Retained<NSWindow>, bool)> {
+        let key = NSApplication::sharedApplication(mtm).keyWindow()?;
+        let w = self
+            .windows
+            .values()
+            .find(|w| std::ptr::eq(&*w.window, &*key) && w.window.isKeyWindow())?;
+        Some((w.window.clone(), w.composing()))
+    }
+
     /// 该文件是否已有窗口。
     pub fn has_window(&self, name: &str) -> bool {
         self.windows.contains_key(name)

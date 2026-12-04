@@ -380,7 +380,7 @@ fn show_on_screen(app: &mut App, index: usize) {
     match app.assistant.shelf_view() {
         Ok(view) => {
             let frame = app.assistant.shelf_frame(visible);
-            app.shelf.present(frame, &view);
+            actions::present_shelf(app, frame, &view);
         }
         Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
     }

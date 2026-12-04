@@ -233,17 +233,26 @@ impl Shelf {
     }
 
     /// 摆到给定位置、按视图模型重建卡片并展开（不激活本应用）。
-    /// 输入：核心算出的吊栏窗口位置与卡片视图。
-    pub fn present(&mut self, frame: Rect, view: &ShelfView) {
+    /// 输入：核心算出的吊栏窗口位置与卡片视图；`take_key` 为假时照常显示但不成为 key 窗口
+    /// （本应用的编辑窗口正在组字，规格 v1.6：保住正在输入的文字优先，这次展开收不到 ⌘V、Esc）。
+    pub fn present(&mut self, frame: Rect, view: &ShelfView, take_key: bool) {
         self.expanded = Some(frame);
         self.panel.setFrame_display(ns_rect(frame), false);
         self.canvas
             .setFrame(NSRect::new(NSPoint::ZERO, ns_rect(frame).size));
         self.rebuild(view);
-        crate::input_trace::trace("shelf.present", || "makeKeyWindow".into());
+        crate::input_trace::trace("shelf.present", || {
+            if take_key {
+                "makeKeyWindow".into()
+            } else {
+                "keep-key(composing)".into()
+            }
+        });
         self.panel.orderFrontRegardless();
         // 非激活面板成为 key 窗口不会激活本应用，但能接收 ⌘V（任务单 03）。
-        self.panel.makeKeyWindow();
+        if take_key {
+            self.panel.makeKeyWindow();
+        }
         self.last_refresh = self.clock.now();
     }
 
