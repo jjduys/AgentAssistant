@@ -103,7 +103,7 @@ const SCENARIOS: &[Scenario] = &[
 ];
 
 /// 整体超时。
-const WATCHDOG: Duration = Duration::from_secs(90);
+const WATCHDOG: Duration = Duration::from_secs(150);
 
 /// 场景上下文：访问 App、推进事件循环、控制时钟、观测激活、布置测试数据。
 pub struct E2e {

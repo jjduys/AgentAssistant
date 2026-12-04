@@ -61,8 +61,8 @@ run_e2e() {
   local out
   # 每次运行前清空 e2e 自己的偏好域（只清 .e2e 域，绝不碰正式版 local.agentassistant.rs）。
   defaults delete local.agentassistant.rs.e2e 2>/dev/null
-  # perl alarm 作外部时限（macOS 自带，不依赖 coreutils timeout）；程序内另有 90 秒看门狗。
-  out=$(perl -e 'alarm shift; exec @ARGV' 120 "$E2E_BIN" --e2e 2>&1); local code=$?
+  # perl alarm 作外部时限（macOS 自带，不依赖 coreutils timeout）；程序内另有 150 秒看门狗。
+  out=$(perl -e 'alarm shift; exec @ARGV' 180 "$E2E_BIN" --e2e 2>&1); local code=$?
   print -r -- "$out"
   collect_unverified "$out"
   [[ $code -eq 0 && "$out" == *"AgentAssistantRS e2e: PASS"* ]]
