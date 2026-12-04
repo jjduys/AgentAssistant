@@ -4,7 +4,9 @@
 //! 1. 关闭选中的标签后，系统自动选中相邻标签——不记访问；用户随后点击该标签（本进程内合成的真实点击，
 //!    命中标签栏上的 `NSTabButton`）——记访问；
 //! 2. 再关闭一次，新的自动选中标签不记访问；用户点击另一个标签——只记它（键盘切换不记访问，见 `click_only.rs`）；
-//! 3. 在吊栏点 × 移出正在显示的文件后，系统自动选中相邻标签——不记访问；用户随后点击该标签——记访问。
+//! 3. 在吊栏点 × 移出正在显示的文件后，系统自动选中相邻标签——不记访问；用户随后点击该标签——记访问；
+//! 4. 关闭后一直没有 key 通知（吊栏是 key）：不补发通知、只推进事件泵——自动选中的标签不记访问，
+//!    之后用户点击标签仍记访问（任务单 18）。
 //!
 //! 断言一律读 `.access-history.json`（受控时钟每步推进 1 秒，记访问必然改变时间值）。
 //! 屏幕锁定时窗口无法真正成为 key：自动选中后补发系统同一条 `NSWindowDidBecomeKeyNotification`
@@ -35,7 +37,50 @@ pub fn run(e: &mut E2e) -> E2eResult {
 fn scenarios(e: &mut E2e) -> E2eResult {
     close_after_auto_select(e)?;
     close_all(e);
-    remove_after_auto_select(e)
+    remove_after_auto_select(e)?;
+    close_all(e);
+    close_without_key_notification(e)
+}
+
+/// ④ 关闭后一直没有 key 通知（吊栏是 key 窗口）：不补发通知、只推进事件泵。系统自动选中的标签不记访问；
+/// 之后用户点击另一个标签——只记它；再点击被自动选中的标签——只记它（任务单 18 第 3 项）。
+fn close_without_key_notification(e: &E2e) -> E2eResult {
+    let four = names(&["f1.md", "f2.md", "f3.md", "f4.md"]);
+    prepare(e, &four)?;
+    open_each(e, &four)?;
+    expand_shelf(e)?;
+    let closing = e
+        .app(|app| app.editors.window("f4.md"))
+        .ok_or("f4.md 应已打开")?;
+    ensure!(
+        !closing.isKeyWindow(),
+        "测试前提：吊栏展开后 f4.md 不应是 key 窗口"
+    );
+    e.advance_clock(1.0);
+    let before = access_stamps(e);
+    user_closes(e, "f4.md")?;
+    let mut rest = four.clone();
+    rest.retain(|n| n != "f4.md");
+    let picked = selected_name(e, &rest).ok_or("关闭后应有被自动选中的标签")?;
+    let picked_window = e.app(|app| app.editors.window(&picked)).unwrap();
+    // 只推进事件泵（事件泵每 0.1 秒一次），不补发任何 key 通知。
+    e.spin(0.6);
+    ensure!(
+        !picked_window.isKeyWindow(),
+        "测试前提：吊栏仍是 key 时被自动选中的 {picked} 不应成为 key"
+    );
+    ensure!(
+        changed(&before, &access_stamps(e)).is_empty(),
+        "关闭后一直没有 key 通知：系统自动选中的 {picked} 不应记访问，实际变化 {:?}",
+        changed(&before, &access_stamps(e))
+    );
+    let other = rest
+        .iter()
+        .find(|n| **n != picked)
+        .cloned()
+        .ok_or("应有另一个标签")?;
+    user_click_records(e, &other, &rest)?;
+    user_click_records(e, &picked, &rest)
 }
 
 /// 依次以用户方式打开（单个打开，各自选中并记访问），每次推进受控时钟 1 秒。
