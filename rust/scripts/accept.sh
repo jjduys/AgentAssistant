@@ -19,6 +19,8 @@ PASSED=()
 source "$RUST_DIR/scripts/lib-unverified.sh"
 # 正式二进制的隔离运行（独立偏好域 + 测试专用快捷键）与测试偏好域清理，见 lib-isolation.sh。
 source "$RUST_DIR/scripts/lib-isolation.sh"
+# 只供开发的开关（AARS_E2E* 环境变量）不得影响验收：检测到即判失败，在任何检查之前（任务单 18）。
+reject_dev_switches || exit 1
 # 结束（含失败退出）时清理 e2e 与冒烟副本的偏好域残留，并删除正式包副本。
 SMOKE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/aars-release-copy.XXXXXX")
 trap 'cleanup_test_domains; rm -rf "$SMOKE_DIR"' EXIT

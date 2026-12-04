@@ -46,3 +46,19 @@ screen_lock_notice() {
   print -u2 "!!! 请先解锁屏幕再运行；已知环境下确需放行时设 AARS_ALLOW_UNVERIFIED=1（仍会列出未验证项）。"
   return 0
 }
+
+# reject_dev_switches：只供开发的开关（环境变量名以 AARS_E2E 开头：AARS_E2E、AARS_E2E_ONLY、AARS_E2E_ASSUME_LOCKED、
+# AARS_E2E_SIMULATE_UNVERIFIED 等）会改变构建产物或 e2e 的执行范围与判定，不得影响验收（任务单 18）。
+# 当前环境里存在任何这类已导出的变量时，向标准错误醒目列出并返回 1；没有时不输出、返回 0。
+# 放行开关 AARS_ALLOW_UNVERIFIED 不在此列（它的效果在结尾醒目列出，见 unverified_verdict）。
+reject_dev_switches() {
+  local name found=()
+  for name in ${(k)parameters[(I)AARS_E2E*]}; do
+    [[ ${parameters[$name]} == *export* ]] && found+=("$name=${(P)name}")
+  done
+  (( ${#found} )) || return 0
+  print -u2 "\n!!! 验收不通过：环境里设置了只供开发的开关，它们会改变 e2e 的执行范围或判定："
+  for name in $found; do print -u2 "  [开发开关] $name"; done
+  print -u2 "请在干净的环境里运行（例如先 unset ${(j: :)${found%%=*}}）。"
+  return 1
+}

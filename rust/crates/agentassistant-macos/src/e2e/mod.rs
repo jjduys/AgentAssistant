@@ -393,7 +393,7 @@ fn run_scenarios(root: DataRoot) -> Result<(), String> {
     if std::env::var_os("AARS_E2E_SIMULATE_UNVERIFIED").is_some() {
         ctx.unverified("模拟降级项", "AARS_E2E_SIMULATE_UNVERIFIED 触发");
     }
-    // 开发时只跑部分场景：AARS_E2E_ONLY=<名称片段>（首个场景“偏好域隔离”总是执行）；验收脚本不设置。
+    // 开发时只跑部分场景：AARS_E2E_ONLY=<名称片段>（首个场景“偏好域隔离”总是执行）；accept.sh 检测到即判失败。
     let only = std::env::var("AARS_E2E_ONLY").ok();
     for (index, (name, scenario)) in SCENARIOS.iter().enumerate() {
         if only
