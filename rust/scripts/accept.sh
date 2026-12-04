@@ -116,6 +116,7 @@ step "正式包不含 e2e"               zsh scripts/check-release-no-e2e.sh "$R
 step "e2e"                          run_e2e
 step "e2e：经右键菜单真实退出"     run_e2e_quit
 step "隔离数据根启动冒烟"           launch_smoke
+step "测试偏好域运行后不留文件"     check_test_domains_clean
 
 print "\n各项检查："
 for p in $PASSED; do print "  [通过] $p"; done
