@@ -1,0 +1,31 @@
+[package]
+name = "agentassistant-macos"
+description = "AgentAssistantRS 的 macOS 外壳：objc2 + tray-icon + global-hotkey"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "AgentAssistantRS"
+path = "src/main.rs"
+
+[features]
+# e2e：编入 `--e2e` 端到端测试入口与核心的 testing 替身（内存 pmset、内存废纸篓等）。
+# 正式包绝不带此 feature（e2e 会清空存储目录），验收脚本用带 feature 的单独构建跑 e2e。
+e2e = ["agentassistant-core/testing"]
+
+[dependencies]
+agentassistant-core = { workspace = true }
+objc2 = "0.6.5"
+objc2-foundation = "0.3.2"
+objc2-app-kit = "0.3.2"
+tray-icon = "0.27.0"
+global-hotkey = "0.10.0"
+block2 = "0.6.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+libc = "0.2"
+
+[lints]
+workspace = true

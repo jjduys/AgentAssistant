@@ -1,0 +1,13 @@
+[package]
+name = "proto-ferrokit"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+ferrokit = "=0.15.2"
+global-hotkey = "0.7"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "NSObject", "NSArray", "NSProcessInfo"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSPanel", "NSView", "NSMenu", "NSMenuItem", "NSEvent", "NSControl", "NSButton", "NSButtonCell", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSScreen", "NSWorkspace", "NSRunningApplication", "NSImage"] }
+
+[package.metadata.ferrokit]

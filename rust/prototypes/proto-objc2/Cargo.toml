@@ -1,0 +1,13 @@
+[package]
+name = "proto-objc2"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+objc2 = "0.6.5"
+objc2-foundation = "0.3.2"
+objc2-app-kit = "0.3.2"
+tray-icon = "0.27.0"
+global-hotkey = "0.10.0"
+
+[workspace]
