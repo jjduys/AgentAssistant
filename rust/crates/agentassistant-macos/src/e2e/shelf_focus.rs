@@ -5,6 +5,10 @@
 //!   按键走真实输入法路径（见 `ime_focus.rs`：本进程内构造 `CGEvent` 包成 `NSEvent` 投进本应用事件队列，
 //!   不投递到系统事件流，不切换输入源）；当前输入源对合成按键不组字时登记未验证项。
 //!
+//! - [`run_return`]：编辑窗口持有焦点、未组字时展开吊栏（吊栏成为 key），随后经自动收起、Esc、外部点击
+//!   各收起一次：编辑窗口应重新成为 key，随后的按键直接进入文本。Esc 与外部点击调用监视回调使用的同一组
+//!   处理函数（e2e 注入指针期间监视回调忽略真实键鼠事件），自动收起由受控时钟推进 3 秒后采样。
+//!
 //! 需要本应用短暂成为前台；结束后退回后台，前台还给原来的应用。快捷键与菜单栏图标都经 e2e 专用触发入口
 //! 调用同一处理函数，不注册真实组合、不合成系统级事件。
 
@@ -24,6 +28,57 @@ use crate::trigger;
 const TARGET: &str = "shelf-focus.md";
 const BASE: &str = "开头";
 const ITEM_COMPOSING: &str = "编辑窗口组字时展开吊栏不抢焦点（真实输入法路径）";
+const ITEM_RETURN: &str = "吊栏收起后把键盘焦点还给编辑窗口";
+/// 自动收起等待时长（秒），与核心常量一致。
+const DISMISS_SECONDS: f64 = 3.0;
+
+/// 收起吊栏的三种方式。
+#[derive(Debug, Clone, Copy)]
+enum Collapse {
+    /// 指针离开吊栏 3 秒后自动收起。
+    Auto,
+    /// 吊栏内按 Esc。
+    Escape,
+    /// 点击吊栏以外的位置。
+    OutsideClick,
+}
+
+impl Collapse {
+    const ALL: [Collapse; 3] = [Collapse::Auto, Collapse::Escape, Collapse::OutsideClick];
+
+    fn label(self) -> &'static str {
+        match self {
+            Collapse::Auto => "自动收起",
+            Collapse::Escape => "Esc",
+            Collapse::OutsideClick => "外部点击",
+        }
+    }
+}
+
+/// 按给定方式收起吊栏（吊栏应可见）。
+fn collapse(e: &E2e, how: Collapse) -> E2eResult {
+    match how {
+        Collapse::Auto => {
+            let (center, _) = spots(e);
+            park(e, center);
+            e.advance_clock(DISMISS_SECONDS + 0.1);
+            park(e, center);
+        }
+        Collapse::Escape => {
+            let consumed = e.app(|app| trigger::handle_key_down(app, 53, true));
+            ensure!(consumed, "吊栏内按 Esc 应被吊栏消费");
+        }
+        Collapse::OutsideClick => {
+            e.app(|app| trigger::handle_click(app, trigger::ClickTarget::Other));
+        }
+    }
+    ensure!(
+        !e.app(|app| app.shelf.is_visible()),
+        "{}后吊栏应收起",
+        how.label()
+    );
+    Ok(())
+}
 
 /// 展开吊栏的三种入口。
 #[derive(Debug, Clone, Copy)]
@@ -228,6 +283,50 @@ fn composing_rounds(
         ensure!(
             focused(mtm, window),
             "经{label}展开的吊栏收起后编辑窗口应仍是 key"
+        );
+    }
+    Ok(())
+}
+
+/// 收起后把键盘焦点还给编辑窗口（任务单 19 验收 2）。
+pub fn run_return(e: &mut E2e) -> E2eResult {
+    let mtm = MainThreadMarker::new().ok_or("e2e 必须在主线程")?;
+    e.freeze_clock();
+    let opened = open_focused(e, mtm, ITEM_RETURN)?;
+    let result = match &opened {
+        Some((window, view)) => return_rounds(e, mtm, window, view),
+        None => Ok(()),
+    };
+    cleanup(e, opened.as_ref().map(|(_, v)| &**v));
+    result
+}
+
+fn return_rounds(
+    e: &E2e,
+    mtm: MainThreadMarker,
+    window: &NSWindow,
+    view: &NSTextView,
+) -> E2eResult {
+    for how in Collapse::ALL {
+        let label = how.label();
+        reset_text(view);
+        expand(e, Entrance::Hotkey)?;
+        ensure!(
+            e.wait_until(2.0, |app| app.shelf.is_key()),
+            "编辑窗口未组字时展开吊栏，吊栏应成为 key（{label}一轮）"
+        );
+        collapse(e, how)?;
+        e.spin(0.3);
+        ensure!(
+            focused(mtm, window),
+            "吊栏经{label}收起后，编辑窗口应重新成为 key，实际 key {}",
+            window.isKeyWindow()
+        );
+        type_keys(e, mtm, "ni");
+        let (text, marked) = (view.string().to_string(), view.hasMarkedText());
+        ensure!(
+            marked || text != BASE,
+            "吊栏经{label}收起后按键应直接进入文本，实际 {text:?} 标记 {marked}"
         );
     }
     Ok(())

@@ -106,6 +106,7 @@ const SCENARIOS: &[Scenario] = &[
     ("经吊栏卡片打开后真实输入法组字上屏", ime_focus::run),
     ("输入诊断追踪", trace::run),
     ("组字时展开吊栏不抢焦点", shelf_focus::run_composing),
+    ("吊栏收起后把键盘焦点还给编辑窗口", shelf_focus::run_return),
 ];
 
 /// 整体超时。

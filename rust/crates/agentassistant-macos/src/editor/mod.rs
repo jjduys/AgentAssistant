@@ -196,6 +196,11 @@ impl Editors {
         Some((w.window.clone(), w.composing()))
     }
 
+    /// 该窗口是否是仍开着的编辑 / 预览窗口（按窗口对象比对）。
+    pub fn owns(&self, window: &NSWindow) -> bool {
+        self.name_of(window).is_some()
+    }
+
     /// 该文件是否已有窗口。
     pub fn has_window(&self, name: &str) -> bool {
         self.windows.contains_key(name)

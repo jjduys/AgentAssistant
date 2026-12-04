@@ -1,7 +1,7 @@
 //! 应用级动作：菜单项、快捷键、托盘点击共同调用的入口。签名统一为 `fn(&mut App)`，
 //! 以便直接挂到菜单动作表与快捷键表。功能专属的动作写在各自功能模块里。
 
-use objc2_app_kit::{NSApplication, NSWorkspace};
+use objc2_app_kit::{NSApplication, NSRunningApplication, NSWorkspace};
 use objc2_foundation::{NSString, NSURL};
 
 use agentassistant_core::shelf_policy::{Rect, ShelfView};
@@ -33,18 +33,30 @@ pub fn show_shelf(app: &mut App) {
 
 /// 按展开前的键盘焦点展开吊栏（快捷键、菜单栏图标、触发角共用，规格 v1.6）：
 /// 本应用持有键盘焦点的编辑窗口正在组字时，吊栏照常显示但不成为 key 窗口；其余情况成为 key。
-/// 输入：吊栏窗口位置与卡片视图。
+/// 记下该编辑窗口，供收起时归还键盘焦点（[`hide_shelf`]）。输入：吊栏窗口位置与卡片视图。
 pub fn present_shelf(app: &mut App, frame: Rect, view: &ShelfView) {
-    let composing = app
-        .editors
-        .key_editor(app.mtm)
-        .is_some_and(|(_, composing)| composing);
-    app.shelf.present(frame, view, !composing);
+    let (editor, composing) = match app.editors.key_editor(app.mtm) {
+        Some((window, composing)) => (Some(window), composing),
+        None => (None, false),
+    };
+    app.shelf.present(frame, view, !composing, editor);
 }
 
-/// 收起吊栏。
+/// 收起吊栏（自动收起、Esc、外部点击、快捷键、菜单栏图标共用）。吊栏从 key 状态收起、展开前键盘焦点
+/// 在本应用某个编辑窗口上且该窗口仍开着时，把 key 还给它（规格 v1.6）；只在本应用仍是系统前台应用时
+/// 归还，绝不因此激活本应用。
 pub fn hide_shelf(app: &mut App) {
-    app.shelf.hide();
+    let Some(window) = app.shelf.hide_returning_key() else {
+        return;
+    };
+    let still_open = app.editors.owns(&window) && window.isVisible();
+    let frontmost = NSRunningApplication::currentApplication().isActive();
+    crate::input_trace::trace("shelf.return-key", || {
+        format!("open={still_open} frontmost={frontmost}")
+    });
+    if still_open && frontmost {
+        window.makeKeyWindow();
+    }
 }
 
 /// 退出检查的结果。

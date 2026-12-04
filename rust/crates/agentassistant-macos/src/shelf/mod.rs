@@ -21,7 +21,7 @@ use objc2::{define_class, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSEvent, NSFloatingWindowLevel, NSFont, NSFontWeightMedium,
     NSPanel, NSScreen, NSScrollView, NSScrollerStyle, NSTextAlignment, NSTextField, NSView,
-    NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -132,6 +132,8 @@ pub struct Shelf {
     /// 刷新周期用的时钟（与核心同一个；e2e 下可冻结、推进）。
     clock: Arc<dyn Clock>,
     last_refresh: SystemTime,
+    /// 展开前持有键盘焦点的本应用编辑窗口；吊栏从 key 状态收起时把 key 还给它（规格 v1.6）。
+    return_key: Option<Retained<NSWindow>>,
 }
 
 impl Shelf {
@@ -209,6 +211,7 @@ impl Shelf {
             expanded: None,
             last_refresh: clock.now(),
             clock,
+            return_key: None,
         }
     }
 
@@ -234,8 +237,19 @@ impl Shelf {
 
     /// 摆到给定位置、按视图模型重建卡片并展开（不激活本应用）。
     /// 输入：核心算出的吊栏窗口位置与卡片视图；`take_key` 为假时照常显示但不成为 key 窗口
-    /// （本应用的编辑窗口正在组字，规格 v1.6：保住正在输入的文字优先，这次展开收不到 ⌘V、Esc）。
-    pub fn present(&mut self, frame: Rect, view: &ShelfView, take_key: bool) {
+    /// （本应用的编辑窗口正在组字，规格 v1.6：保住正在输入的文字优先，这次展开收不到 ⌘V、Esc）；
+    /// `return_to` 为展开前持有键盘焦点的本应用编辑窗口，收起时由 [`Shelf::hide_returning_key`] 交回
+    /// （已展开时再次调用保留原来记下的窗口）。
+    pub fn present(
+        &mut self,
+        frame: Rect,
+        view: &ShelfView,
+        take_key: bool,
+        return_to: Option<Retained<NSWindow>>,
+    ) {
+        if !self.is_visible() {
+            self.return_key = return_to;
+        }
         self.expanded = Some(frame);
         self.panel.setFrame_display(ns_rect(frame), false);
         self.canvas
@@ -283,12 +297,22 @@ impl Shelf {
         self.expanded
     }
 
-    /// 收起吊栏。
+    /// 收起吊栏（不归还键盘焦点：打开文件等随后会让别的窗口成为 key 的路径用它）。
     pub fn hide(&mut self) {
+        self.hide_returning_key();
+    }
+
+    /// 收起吊栏。输出：吊栏收起前是 key 窗口、且展开前键盘焦点在本应用某个编辑窗口上时为该窗口
+    /// （由调用方确认窗口仍在后把 key 还给它），否则为 `None`。
+    pub fn hide_returning_key(&mut self) -> Option<Retained<NSWindow>> {
+        let return_to = self.return_key.take().filter(|_| self.is_key());
         if self.is_visible() {
-            crate::input_trace::trace("shelf.hide", String::new);
+            crate::input_trace::trace("shelf.hide", || {
+                format!("return-key={}", return_to.is_some())
+            });
         }
         self.panel.orderOut(None);
+        return_to
     }
 
     /// 鼠标停在卡片条左/右边缘时向更早/更新的文件滚动一步（每个事件泵周期调用一次）。
