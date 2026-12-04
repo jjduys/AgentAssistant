@@ -10,6 +10,7 @@
 //! 需要干净存储目录时调用 [`E2e::clear_files`]。
 
 mod add_files;
+mod auto_select;
 mod clipboard;
 mod hotkey_probe;
 mod latest_all;
@@ -94,6 +95,7 @@ const SCENARIOS: &[Scenario] = &[
     ("单击吊栏卡片即打开", single_click::run),
     ("单击卡片打开吊栏全部可见文件", single_click::run_visible),
     ("⌃⌥Return 打开吊栏默认展示的全部文件", latest_all::run),
+    ("系统自动选中的标签不记访问", auto_select::run),
 ];
 
 /// 整体超时。
@@ -389,7 +391,15 @@ fn run_scenarios(root: DataRoot) -> Result<(), String> {
     if std::env::var_os("AARS_E2E_SIMULATE_UNVERIFIED").is_some() {
         ctx.unverified("模拟降级项", "AARS_E2E_SIMULATE_UNVERIFIED 触发");
     }
-    for (name, scenario) in SCENARIOS {
+    // 开发时只跑部分场景：AARS_E2E_ONLY=<名称片段>（首个场景“偏好域隔离”总是执行）；验收脚本不设置。
+    let only = std::env::var("AARS_E2E_ONLY").ok();
+    for (index, (name, scenario)) in SCENARIOS.iter().enumerate() {
+        if only
+            .as_deref()
+            .is_some_and(|part| index > 0 && !name.contains(part))
+        {
+            continue;
+        }
         // 每个场景从真实时间起步，消除场景间的受控时钟顺序依赖。
         ctx.clock.realign();
         let outcome = panic::catch_unwind(AssertUnwindSafe(|| scenario(&mut ctx)))

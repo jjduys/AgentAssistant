@@ -145,6 +145,13 @@ fn scenarios(e: &mut E2e) -> E2eResult {
         e.wait_until(1.5, |app| app.editors.has_window("f5.md")),
         "预先打开 f5.md 失败"
     );
+    // 等这次明确打开引起的激活与 key 通知送达（解锁环境下它会稍后到达并记 f5 的访问），再布置访问顺序，
+    // 避免它落在下面“按键前后”的对比区间里。
+    let f5 = e.app(|app| app.editors.window("f5.md")).unwrap();
+    if !e.screen_locked() {
+        e.wait_until(1.5, |_| f5.isKeyWindow());
+    }
+    e.spin(0.5);
     reorder(e, &nine)?;
     // 受控时钟冻结：再推进 1 秒，使这次打开记下的访问时间与 reorder 里的不同。
     e.advance_clock(1.0);

@@ -4,10 +4,13 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+use std::cell::Cell;
+
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSFont, NSFontWeightRegular, NSImage,
-    NSImageScaling, NSImageView, NSTextDelegate, NSTextField, NSTextView, NSTextViewDelegate,
-    NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowTabbingMode,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSEvent, NSEventType, NSFont,
+    NSFontWeightRegular, NSImage, NSImageScaling, NSImageView, NSTextDelegate, NSTextField,
+    NSTextView, NSTextViewDelegate, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSWindowTabbingMode,
 };
 use objc2_foundation::{NSNotification, NSPoint, NSRect, NSSize, NSString, NSURL};
 
@@ -71,6 +74,67 @@ define_class!(
     unsafe impl NSTextViewDelegate for EditorDelegate {}
 );
 
+/// 编辑窗口的实例变量：本次鼠标按下是否落在标签栏的某个标签上（等抬起时再确认一次选中结果）。
+#[derive(Default)]
+pub struct WindowIvars {
+    tab_press: Cell<bool>,
+}
+
+define_class!(
+    /// 编辑 / 预览窗口：在标准 NSWindow 上只多做一件事——识别“用户点击了标签栏上的标签”
+    /// （任务单 17，规格 v1.4：用户点击标签是明确的选中操作，即使点的是已选中的标签、不会再发 key 通知）。
+    /// 事件照常交给 NSWindow 处理；处理完后若这次按下落在标签（`NSTabButton`，不含其上的关闭按钮）上，
+    /// 通知 `super::on_tab_clicked`。
+    #[unsafe(super(NSWindow))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "AgentAssistantRSEditorWindow"]
+    #[ivars = WindowIvars]
+    pub struct EditorNSWindow;
+
+    impl EditorNSWindow {
+        #[unsafe(method(sendEvent:))]
+        fn send_event(&self, event: &NSEvent) {
+            let kind = event.r#type();
+            if kind == NSEventType::LeftMouseDown {
+                self.ivars().tab_press.set(self.hits_tab(event));
+            }
+            // SAFETY: 调用父类同名方法，参数原样传递。
+            let _: () = unsafe { msg_send![super(self), sendEvent: event] };
+            // 标签按钮可能在按下时（跟踪循环内）或抬起时完成选中，两处都确认一次（重复确认无副作用）。
+            let up = kind == NSEventType::LeftMouseUp;
+            if (kind == NSEventType::LeftMouseDown || up) && self.ivars().tab_press.get() {
+                if up {
+                    self.ivars().tab_press.set(false);
+                }
+                super::on_tab_clicked(self);
+            }
+        }
+    }
+);
+
+impl EditorNSWindow {
+    /// 这次鼠标按下是否落在标签栏的某个标签上：在窗口边框视图上命中测试，命中视图为 `NSTabButton`。
+    /// 标签上的关闭按钮、标签栏“＋”等其他控件不算。
+    fn hits_tab(&self, event: &NSEvent) -> bool {
+        let Some(content) = self.contentView() else {
+            return false;
+        };
+        // SAFETY: 只读取内容视图的父视图（窗口边框视图）。
+        let Some(frame_view) = (unsafe { content.superview() }) else {
+            return false;
+        };
+        // 边框视图是窗口的根视图，其父坐标系即窗口坐标系。
+        frame_view
+            .hitTest(event.locationInWindow())
+            .is_some_and(|hit| {
+                hit.class()
+                    .name()
+                    .to_string_lossy()
+                    .ends_with("NSTabButton")
+            })
+    }
+}
+
 /// 一个已构造好的窗口及其内部控件。
 pub struct Built {
     pub window: Retained<NSWindow>,
@@ -89,16 +153,20 @@ fn make_window(mtm: MainThreadMarker, name: &str, path: &std::path::Path) -> Ret
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable;
     let rect = NSRect::new(NSPoint::ZERO, NSSize::new(INITIAL_SIZE.0, INITIAL_SIZE.1));
+    let this = mtm
+        .alloc::<EditorNSWindow>()
+        .set_ivars(WindowIvars::default());
     // SAFETY: 参数均为有效值；窗口由 Retained 持有。
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            mtm.alloc::<NSWindow>(),
-            rect,
-            style,
-            NSBackingStoreType::Buffered,
-            false,
-        )
+    let window: Retained<EditorNSWindow> = unsafe {
+        msg_send![
+            super(this),
+            initWithContentRect: rect,
+            styleMask: style,
+            backing: NSBackingStoreType::Buffered,
+            defer: false
+        ]
     };
+    let window = window.into_super();
     // SAFETY: 窗口由 Retained 持有，关闭时不应被 AppKit 额外释放。
     unsafe { window.setReleasedWhenClosed(false) };
     window.setTitle(&NSString::from_str(name));

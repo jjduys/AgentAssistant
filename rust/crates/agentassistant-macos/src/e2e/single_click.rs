@@ -638,7 +638,7 @@ pub(super) fn close_all(e: &E2e) {
 }
 
 /// 发出系统在窗口成为 key 时会发的通知（经窗口代理走完整条“窗口成为前台”路径）。
-fn post_became_key(window: &NSWindow) {
+pub(super) fn post_became_key(window: &NSWindow) {
     // SAFETY: 常量字符串由 AppKit 导出。
     let name = unsafe { objc2_app_kit::NSWindowDidBecomeKeyNotification };
     let object: &objc2::runtime::AnyObject = window;
@@ -717,7 +717,7 @@ pub(super) fn shelf_changes(e: &E2e, name: &str) -> E2eResult {
 
 /// 在本组标签栏上点击 `name` 的标签（用户明确切换标签）：标签栏在当前选中窗口的标题栏里，
 /// 各标签等宽排在 `NSTabBarTrackView` 内；命中视图须为标签按钮。输出：点击所在窗口与命中视图类名。
-fn click_tab(e: &E2e, name: &str, known: &[String]) -> Result<String, String> {
+pub(super) fn click_tab(e: &E2e, name: &str, known: &[String]) -> Result<String, String> {
     let tabs = tab_names(e, known);
     let index = tabs
         .iter()

@@ -159,15 +159,50 @@ pub struct Editors {
     /// 已关闭、等下个周期再释放的窗口（不在窗口自己的回调里销毁它）。
     closing: Vec<EditorWindow>,
     last_reload: Option<Instant>,
-    /// 随批量打开一并打开、尚未经用户选中的标签（任务单 15，用户故事 83）：它成为 key 时只有
-    /// 用户选中了它才解除标记并记访问，系统自动置为 key 不算（见 [`selected_by_user`]）。
+    /// 尚未经用户选中的标签（任务单 15、17）：随批量打开一并打开的标签，以及关闭 / 移出选中标签后
+    /// 系统自动选中的相邻标签。它们成为 key 不记访问；只有用户选中（点击标签、键盘切换标签）才解除标记
+    /// 并记访问（见 [`on_became_key`]、[`on_tab_clicked`]）。
     unselected: HashSet<String>,
+    /// 标签组里最近一次已知的选中标签（它成为 key，或本应用明确打开 / 选中了它）。用来区分
+    /// “同一个标签再次成为 key”（应用重新激活、吊栏收起）与“用户从另一个仍开着的标签切换过来”。
+    front: Option<String>,
+    /// 刚关闭 / 移出了标签组里的选中标签，系统即将（或已经）自动选中相邻标签：下一次成为 key 的标签，
+    /// 或下个事件泵周期时组里的选中标签，就是被自动选中的那个（任务单 17，基于状态）。
+    auto_pick_pending: bool,
 }
 
 impl Editors {
-    /// 该文件的标签是否仍“未经用户选中”。
-    fn is_unselected(&self, name: &str) -> bool {
-        self.unselected.contains(name)
+    /// 本应用明确打开 / 选中了该文件的标签（点卡片、快捷键、“＋”等）：它成为选中标签，不再是自动选中。
+    fn set_front(&mut self, name: &str) {
+        self.unselected.remove(name);
+        self.front = Some(name.to_string());
+        self.auto_pick_pending = false;
+    }
+
+    /// 窗口对应的文件名（按窗口对象比对）。
+    fn name_of(&self, window: &NSWindow) -> Option<String> {
+        self.windows
+            .iter()
+            .find(|(_, w)| std::ptr::eq(&*w.window, window))
+            .map(|(name, _)| name.clone())
+    }
+
+    /// 编辑标签组当前选中的标签对应的文件名（所有编辑窗口在同一组；取任一窗口的组）。
+    fn selected_tab(&self) -> Option<String> {
+        let any = self.windows.values().next()?;
+        let selected = any.window.tabGroup()?.selectedWindow()?;
+        self.name_of(&selected)
+    }
+
+    /// 即将关闭的窗口是否是一个多标签组里的选中标签（关掉它系统会自动选中相邻标签）。
+    fn closing_selected_tab(window: &NSWindow) -> bool {
+        let Some(group) = window.tabGroup() else {
+            return false;
+        };
+        group.windows().len() > 1
+            && group
+                .selectedWindow()
+                .is_some_and(|s| std::ptr::eq(&*s, window))
     }
 
     /// 该文件是否已有窗口。
@@ -332,7 +367,7 @@ pub fn open_latest(app: &mut App) {
 
 /// 已有窗口：记录访问、恢复并置前（被明确打开，即视为用户已选中）。
 fn reuse_window(app: &mut App, name: &str) {
-    app.editors.unselected.remove(name);
+    app.editors.set_front(name);
     if let Err(error) = app.assistant.touch_file(name) {
         eprintln!("访问记录保存失败：{error}");
     }
@@ -346,7 +381,7 @@ fn reuse_window(app: &mut App, name: &str) {
 /// 核心已打开文件（并记录访问）：复用窗口或新建窗口，收起吊栏并激活本应用。
 fn present(app: &mut App, target: OpenTarget) {
     let name = target.name().to_string();
-    app.editors.unselected.remove(&name);
+    app.editors.set_front(&name);
     app.shelf.hide();
     activate_app(app.mtm);
     if let Some(window) = app.editors.window(&name) {
@@ -427,6 +462,7 @@ fn open_batch(app: &mut App, batch: BatchOpen) {
     } else if was_open {
         reuse_window(app, clicked);
     } else {
+        app.editors.set_front(clicked);
         app.shelf.hide();
         activate_app(app.mtm);
         if let Some(window) = app.editors.window(clicked) {
@@ -474,6 +510,10 @@ pub fn remove_file(app: &mut App, name: &str) {
         return;
     }
     if let Some(entry) = app.editors.windows.remove(name) {
+        // 移出的是正在显示的标签：系统会自动选中相邻标签，那不算用户选中（任务单 17）。
+        if Editors::closing_selected_tab(&entry.window) {
+            app.editors.auto_pick_pending = true;
+        }
         // 先移出表再关闭：关闭回调里 `on_will_close` 找不到它即可。
         entry.window.close();
         app.editors.closing.push(entry);
@@ -496,7 +536,7 @@ pub(crate) fn request_reload(app: &mut App) {
 
 // ───────────────────────────── 窗口事件（窗口代理调用）─────────────────────────────
 
-/// 窗口将要关闭：先强制保存；失败则提示并拦下关闭。
+/// 窗口将要关闭：先强制保存；失败则提示并拦下关闭；放行时若关的是正在显示的标签，登记“系统即将自动选中”。
 /// App 正被占用（重入）时不放行（未保存的改动可能丢失）：拦下本次关闭，借用释放后再对该窗口
 /// 发一次关闭请求，由正常保护逻辑处理。输入：文件名与该窗口。输出：是否允许关闭。
 pub(crate) fn on_should_close(name: &str, window: &NSWindow) -> bool {
@@ -505,6 +545,11 @@ pub(crate) fn on_should_close(name: &str, window: &NSWindow) -> bool {
             return true;
         };
         if entry.flush(&mut app.assistant, name) {
+            // 放行关闭的是正在显示的标签：系统随后会自动选中相邻标签并让它成为 key（实测发生在
+            // `windowWillClose:` 之前，此后窗口已离开标签组），那不算用户选中（任务单 17）。
+            if Editors::closing_selected_tab(window) {
+                app.editors.auto_pick_pending = true;
+            }
             true
         } else {
             dialogs::show_error(app.mtm, CLOSE_BLOCKED);
@@ -522,24 +567,35 @@ pub(crate) fn on_should_close(name: &str, window: &NSWindow) -> bool {
     }
 }
 
-/// 窗口成为前台：记录访问（原版“窗口成为前台即记访问”）。例外（任务单 15）：随批量打开一并打开、
-/// 尚未经用户选中的标签，只有用户选中了它（成为 key 时它是标签组的选中标签，见 [`selected_by_user`]）
-/// 才解除标记并记访问；系统自动置为 key（批量打开过程中、事后迟到的 key 通知）不记，标记保留。
-/// 判定基于窗口状态，与时间、机器速度、应用是否在前台无关。
+/// 窗口成为前台：记录访问（原版“窗口成为前台即记访问”）。例外（任务单 15、17，规格 v1.4“访问记录只认
+/// 用户主动选中”），判定全部基于状态，与时间、机器速度、应用是否在前台无关：
+/// - 刚关闭 / 移出了选中标签（`auto_pick_pending`）：这次成为 key 的是系统自动选中的相邻标签——标记为
+///   “未经用户选中”，不记访问；
+/// - 成为 key 的窗口此刻不是标签组的选中标签（批量打开期间、事后迟到的 key 通知指向隐藏标签）——不记；
+/// - 未经用户选中的标签：若它本来就是当前选中标签（`front`，如自动选中后应用重新激活、吊栏收起）——不记；
+///   若是从另一个仍开着的标签切换过来（用户点击标签、键盘切换标签）——解除标记并记访问。
 pub(crate) fn on_became_key(name: &str) {
     with_app(|app| {
-        if !app.editors.has_window(name) {
+        let Some(window) = app.editors.window(name) else {
+            return;
+        };
+        let editors = &mut app.editors;
+        if editors.auto_pick_pending {
+            editors.auto_pick_pending = false;
+            editors.unselected.insert(name.to_string());
+            editors.front = Some(name.to_string());
             return;
         }
-        if app.editors.is_unselected(name) {
-            let selected = app
-                .editors
-                .window(name)
-                .is_some_and(|w| selected_by_user(&w));
-            if !selected {
+        if !is_selected_tab(&window) {
+            return;
+        }
+        let was_front = editors.front.as_deref() == Some(name);
+        editors.front = Some(name.to_string());
+        if editors.unselected.contains(name) {
+            if was_front {
                 return;
             }
-            app.editors.unselected.remove(name);
+            editors.unselected.remove(name);
         }
         if let Err(error) = app.assistant.touch_file(name) {
             eprintln!("访问记录保存失败：{error}");
@@ -547,18 +603,35 @@ pub(crate) fn on_became_key(name: &str) {
     });
 }
 
-/// 这次“成为 key”是否是用户选中了这个标签：该窗口此刻是它所在标签组的选中标签。
+/// 用户在标签栏上点击了某个标签（窗口的 `sendEvent:` 识别，见 `window.rs`）：点击后组里的选中标签
+/// 就是用户选中的标签。它若“未经用户选中”（随批量打开、系统自动选中），解除标记并记访问——即使它本来
+/// 就是选中标签、不会再发 key 通知。其余标签切换由 [`on_became_key`] 记访问。输入：收到点击的窗口。
+pub(crate) fn on_tab_clicked(window: &NSWindow) {
+    with_app(|app| {
+        let Some(selected) = window.tabGroup().and_then(|g| g.selectedWindow()) else {
+            return;
+        };
+        let Some(name) = app.editors.name_of(&selected) else {
+            return;
+        };
+        if !app.editors.unselected.contains(&name) {
+            return;
+        }
+        app.editors.set_front(&name);
+        if let Err(error) = app.assistant.touch_file(&name) {
+            eprintln!("访问记录保存失败：{error}");
+        }
+    });
+}
+
+/// 该窗口此刻是否是它所在标签组的选中标签（不在标签组里视为是）。
 ///
-/// 为什么这样判定（任务单 15，基于状态而非时间窗）：
-/// - 批量打开在事件泵里执行（App 被占用），其间同步发生的“成为 key”在 [`on_became_key`] 里直接被忽略；
-/// - 批量打开结束时选中的是点中项，随之打开的标签都是未选中（隐藏）的标签。系统事后迟到的 key 通知
-///   （应用在后台、机器卡顿、激活完成）指向的是已不再选中的窗口，按此判定不算；
-/// - 隐藏的标签只有经用户操作（点击标签栏、键盘切换标签、关闭相邻标签）才会成为选中标签；
-///   本应用代码里明确打开它（单击它的卡片、⌃⌥V 等）走 `reuse_window` / `present`，已先解除标记。
-///
+/// 为什么用它（任务单 15）：批量打开结束时选中的是点中项，随之打开的标签都是未选中（隐藏）的标签，
+/// 系统事后迟到的 key 通知指向的是已不再选中的窗口；隐藏的标签只有经用户操作（点击标签栏、键盘切换标签）
+/// 或本应用明确打开它（`reuse_window` / `present`）才会成为选中标签。
 /// 不用 `NSApp.currentEvent`：实测用户点击标签后，“成为 key”是在随后的 AppKitDefined 事件里送达的，
 /// 不在那次鼠标事件之内。
-fn selected_by_user(window: &NSWindow) -> bool {
+fn is_selected_tab(window: &NSWindow) -> bool {
     match window.tabGroup().and_then(|g| g.selectedWindow()) {
         Some(selected) => std::ptr::eq(&*selected, window),
         None => true,
@@ -600,6 +673,15 @@ pub(crate) fn on_text_changed(name: &str) {
 /// 事件泵钩子：执行卡片动作、到期的防抖保存、无改动窗口的热重载，并释放已关闭的窗口。
 pub fn tick(app: &mut App) {
     app.editors.closing.clear();
+    // 关闭 / 移出选中标签后，系统自动选中的相邻标签一直没有成为 key（吊栏是 key 窗口、屏幕锁定、
+    // 关闭发生在事件泵内而 key 通知被忽略）：此刻组里的选中标签就是被自动选中的那个（任务单 17）。
+    if app.editors.auto_pick_pending {
+        app.editors.auto_pick_pending = false;
+        if let Some(picked) = app.editors.selected_tab() {
+            app.editors.unselected.insert(picked.clone());
+            app.editors.front = Some(picked);
+        }
+    }
 
     for action in take_card_actions() {
         match action {
