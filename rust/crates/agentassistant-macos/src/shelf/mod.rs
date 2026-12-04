@@ -127,6 +127,8 @@ pub struct Shelf {
     signature: Option<String>,
     /// 卡片重建次数（e2e 断言“内容不变不重建”用）。
     rebuilds: usize,
+    /// 最近一次实际展开时的面板位置（所在屏幕决定宽度）；从未展开为 `None`。
+    expanded: Option<Rect>,
     /// 刷新周期用的时钟（与核心同一个；e2e 下可冻结、推进）。
     clock: Arc<dyn Clock>,
     last_refresh: SystemTime,
@@ -204,6 +206,7 @@ impl Shelf {
             cards: Vec::new(),
             signature: None,
             rebuilds: 0,
+            expanded: None,
             last_refresh: clock.now(),
             clock,
         }
@@ -232,6 +235,7 @@ impl Shelf {
     /// 摆到给定位置、按视图模型重建卡片并展开（不激活本应用）。
     /// 输入：核心算出的吊栏窗口位置与卡片视图。
     pub fn present(&mut self, frame: Rect, view: &ShelfView) {
+        self.expanded = Some(frame);
         self.panel.setFrame_display(ns_rect(frame), false);
         self.canvas
             .setFrame(NSRect::new(NSPoint::ZERO, ns_rect(frame).size));
@@ -261,6 +265,12 @@ impl Shelf {
             .now()
             .duration_since(self.last_refresh)
             .map_or(true, |elapsed| elapsed >= REFRESH_INTERVAL)
+    }
+
+    /// 吊栏实际展开所在的位置：正展开时为当前位置，收起时为最近一次展开的位置（所在屏幕与宽度），
+    /// 从未展开过为 `None`（任务单 17：“默认展示”的卡片数量按它计算，与展开时的布局一致）。
+    pub fn expanded_frame(&self) -> Option<Rect> {
+        self.expanded
     }
 
     /// 收起吊栏。

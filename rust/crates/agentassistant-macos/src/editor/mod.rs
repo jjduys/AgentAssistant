@@ -336,12 +336,18 @@ fn ensure_tab_bar_visible(window: &NSWindow) {
 /// ⌃⌥Return（及右键菜单“打开最近访问文件”）：在按键处理时快照吊栏“默认展示”的卡片
 /// （停在最新一端的那几张，最多 7 张；与卡片条滚动位置、吊栏是否收起无关），以最新文件为点中项，
 /// 交给与单击卡片相同的批量打开逻辑（任务单 16，用户故事 85–86）。
+/// 默认展示的数量按吊栏实际展开所在屏幕的宽度计算（任务单 17）：正展开时取当前位置，收起时取最近一次
+/// 展开的位置；从未展开过时取展开吊栏的默认屏幕（主屏）。
 /// 吊栏为空时沿用原行为：有更早的文件就打开最近的那一个，没有文件则展开吊栏。
 pub fn open_latest(app: &mut App) {
-    let shelf_width = app
-        .assistant
-        .shelf_frame(crate::shelf::visible_frame(app.mtm))
-        .width;
+    let shelf_width = match app.shelf.expanded_frame() {
+        Some(frame) => frame.width,
+        None => {
+            app.assistant
+                .shelf_frame(crate::shelf::visible_frame(app.mtm))
+                .width
+        }
+    };
     match app.assistant.shelf_default_shown(shelf_width) {
         Ok(names) if !names.is_empty() => {
             let selected = names.last().cloned().unwrap_or_default();

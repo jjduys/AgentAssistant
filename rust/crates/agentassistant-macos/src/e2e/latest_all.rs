@@ -5,6 +5,7 @@
 //! 与单击卡片共用同一套批量打开逻辑，任务单 15 的两项修正在这条路径上同样断言：
 //! 按键处理时快照（其后吊栏数据变化不影响集合）、只有用户选中标签才记访问（后台 + 卡顿时系统置 key 不记）。
 
+use agentassistant_core::shelf_policy::{Point, Rect, TriggerCorner};
 use agentassistant_core::store::CLIPBOARD_HISTORY_FILE_NAME;
 
 use super::open_edit::settle_inactive;
@@ -259,5 +260,79 @@ fn scenarios(e: &mut E2e) -> E2eResult {
         e.app(|app| app.editors.window_count())
     );
     close(e, CLIPBOARD_HISTORY_FILE_NAME)?;
+    close_all(e);
+
+    // ⑦ 任务单 17：默认展示数量按吊栏实际展开所在屏幕计算。注入屏幕几何：主屏之外再加一块左侧的
+    //    窄屏（宽 800，只放得下 4 张），经触发角让吊栏在窄屏上真实展开；⌃⌥Return 打开的应是窄屏上
+    //    默认展示的那几张（与主屏能放下的 7 张不同）。
+    let result = default_shown_follows_expanded_screen(e, &nine, &known);
+    e.app(|app| app.trigger.inject_screens(None));
+    result
+}
+
+fn default_shown_follows_expanded_screen(e: &E2e, nine: &[String], known: &[String]) -> E2eResult {
+    prepare(e, nine)?;
+    let main = e.app(|app| {
+        let f = objc2_app_kit::NSScreen::mainScreen(app.mtm)
+            .unwrap()
+            .frame();
+        Rect {
+            x: f.origin.x,
+            y: f.origin.y,
+            width: f.size.width,
+            height: f.size.height,
+        }
+    });
+    let narrow = Rect {
+        x: main.x - 800.0,
+        y: main.y,
+        width: 800.0,
+        height: main.height,
+    };
+    e.app(|app| {
+        app.assistant.set_trigger_corner(TriggerCorner::TopLeft);
+        app.trigger.inject_screens(Some(vec![main, narrow]));
+    });
+    for point in [
+        Point {
+            x: narrow.x + narrow.width / 2.0,
+            y: narrow.y + narrow.height / 2.0,
+        },
+        Point {
+            x: narrow.x + 5.0,
+            y: narrow.y + narrow.height - 5.0,
+        },
+    ] {
+        e.app(|app| {
+            app.trigger.inject_pointer(Some((point, false)));
+            crate::trigger::tick(app);
+        });
+    }
+    ensure!(
+        e.app(|app| app.shelf.is_visible()),
+        "进入窄屏的触发角后吊栏应展开"
+    );
+    let panel = e.app(|app| app.shelf.panel_frame());
+    ensure!(
+        panel.x >= narrow.x && panel.x + panel.width <= narrow.x + narrow.width,
+        "吊栏应展开在窄屏上，实际位置 {panel:?}"
+    );
+    let shown = e.app(|app| app.shelf.visible_card_titles());
+    ensure!(
+        !shown.is_empty() && shown.len() < NEWEST_SEVEN.len(),
+        "测试前提：窄屏上默认展示应少于 7 张，实际 {shown:?}"
+    );
+    press_latest(e);
+    ensure!(
+        e.wait_until(2.0, |app| app.editors.window_count() >= shown.len()),
+        "⌃⌥Return 后应打开窄屏上默认展示的 {shown:?}，实际窗口数 {}",
+        e.app(|app| app.editors.window_count())
+    );
+    e.spin(0.5);
+    ensure!(
+        tab_names(e, known) == shown,
+        "⌃⌥Return 应按吊栏实际展开的窄屏打开默认展示的 {shown:?}，实际 {:?}",
+        tab_names(e, known)
+    );
     Ok(())
 }

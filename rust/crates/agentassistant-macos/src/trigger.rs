@@ -159,6 +159,8 @@ pub struct TriggerWatch {
     about_visible: bool,
     add_menu_open: bool,
     injected: Option<InjectedPointer>,
+    /// 注入的屏幕几何（e2e 用，任务单 17）：`Some` 时取代真实屏幕列表，每块屏幕的可见区即其 frame。
+    injected_screens: Option<Vec<Rect>>,
     monitors: Option<Monitors>,
 }
 
@@ -189,6 +191,12 @@ impl TriggerWatch {
     /// 注入鼠标状态（e2e 用）：`Some((位置, 是否按着鼠标键))` 取代真实鼠标，`None` 恢复真实鼠标。
     pub fn inject_pointer(&mut self, state: Option<(Point, bool)>) {
         self.injected = state.map(|(point, mouse_down)| InjectedPointer { point, mouse_down });
+    }
+
+    /// 注入屏幕几何（e2e 用）：`Some(各屏 frame)` 取代真实屏幕（可见区取 frame 本身），`None` 恢复真实屏幕。
+    /// 用来在单显示器环境里证明吊栏按实际展开所在的屏幕布局。
+    pub fn inject_screens(&mut self, screens: Option<Vec<Rect>>) {
+        self.injected_screens = screens;
     }
 
     /// 是否处于注入状态：此时真实鼠标位置与监视到的真实键鼠事件都不参与判定。
@@ -297,9 +305,15 @@ pub fn handle_key_down(app: &mut App, key_code: u16, in_shelf_window: bool) -> b
     false
 }
 
-/// 各屏幕完整 frame（核心坐标）。
-fn screen_frames(mtm: MainThreadMarker) -> Vec<NSRect> {
-    NSScreen::screens(mtm).iter().map(|s| s.frame()).collect()
+/// 各屏幕的完整 frame 与可见区（核心坐标），按系统屏幕顺序；有注入的屏幕几何时用注入值。
+fn screens(app: &App) -> Vec<(Rect, Rect)> {
+    if let Some(injected) = &app.trigger.injected_screens {
+        return injected.iter().map(|r| (*r, *r)).collect();
+    }
+    NSScreen::screens(app.mtm)
+        .iter()
+        .map(|s| (core_rect(s.frame()), core_rect(s.visibleFrame())))
+        .collect()
 }
 
 fn core_rect(r: NSRect) -> Rect {
@@ -328,13 +342,13 @@ pub fn tick(app: &mut App) {
             )
         }
     };
-    let ns_screens = screen_frames(app.mtm);
+    let screens = screens(app);
     let modal = NSApplication::sharedApplication(app.mtm)
         .modalWindow()
         .is_some();
     let sample = PointerSample {
         pointer,
-        screens: ns_screens.iter().copied().map(core_rect).collect(),
+        screens: screens.iter().map(|(frame, _)| *frame).collect(),
         shelf_frame: app.shelf.is_visible().then(|| app.shelf.panel_frame()),
         mouse_down,
         trigger_blocked: modal
@@ -352,13 +366,12 @@ pub fn tick(app: &mut App) {
 
 /// 在第 `index` 个屏幕上展开吊栏（贴该屏幕可见区的触发角一侧）；读取失败时提示错误。
 fn show_on_screen(app: &mut App, index: usize) {
-    let screens = NSScreen::screens(app.mtm);
-    let Some(screen) = screens.iter().nth(index) else {
+    let Some((_, visible)) = screens(app).get(index).copied() else {
         return;
     };
     match app.assistant.shelf_view() {
         Ok(view) => {
-            let frame = app.assistant.shelf_frame(core_rect(screen.visibleFrame()));
+            let frame = app.assistant.shelf_frame(visible);
             app.shelf.present(frame, &view);
         }
         Err(error) => dialogs::show_error(app.mtm, &error.to_string()),
