@@ -69,7 +69,15 @@
 ## 来自 17（自动选中不记访问）
 
 - [全部] 编辑窗口是 NSWindow 子类 `AgentAssistantRSEditorWindow`（`editor/window.rs`），`sendEvent:` 识别点击标签栏上的 `NSTabButton` 并调用 `editor::on_tab_clicked`；新建编辑窗口一律经 `make_window`。
-- [全部] 访问记录状态在 `Editors`：`unselected`（未经用户选中）、`front`（最近已知的选中标签）、`auto_pick_pending`（刚关闭 / 移出选中标签）。本应用明确打开 / 选中某个标签时调用 `Editors::set_front`，否则它之后成为 key 可能被当作自动选中而不记访问。
-- [全部] 关闭选中标签时，相邻标签成为 key 发生在 `windowWillClose:` 之前（此时窗口已离开标签组），所以“将自动选中”在 `on_should_close` 放行时登记。
-- [全部] 本应用没有“窗口”菜单，合成的 ⌃Tab 按键不会切换标签；e2e 的键盘切换退回 `selectNextTab:` / `selectPreviousTab:` 动作。
-- [全部] e2e：`AARS_E2E_ONLY=<场景名片段>` 只跑部分场景（开发用，验收不设）；`app.trigger.inject_screens(Some(..))` 注入屏幕几何，场景结束必须 `inject_screens(None)`。
+- [已被 18 取代] ~~访问记录状态在 `Editors`（`unselected` / `front` / `auto_pick_pending`）~~：v1.5 起窗口成为 key 不记访问，这套状态与事件泵兜底已删除。
+- [参考] 关闭选中标签时，相邻标签成为 key 发生在 `windowWillClose:` 之前（此时窗口已离开标签组）。v1.5 起不再据此登记自动选中。
+- [全部] 本应用没有“窗口”菜单，合成的 ⌃Tab 按键不会切换标签。18 起 e2e 不再静默改用 `selectNextTab:`：合成按键未切换时登记未验证项，菜单动作路径单独断言。
+- [全部] e2e：`AARS_E2E_ONLY=<场景名片段>` 只跑部分场景（开发用；18 起 accept.sh 检测到任何 AARS_E2E* 变量即判失败）；`app.trigger.inject_screens(Some(..))` 注入屏幕几何，场景结束必须 `inject_screens(None)`。
+
+## 来自 18（只认鼠标点击标签记访问）
+
+- [全部] 编辑窗口内记访问的唯一入口是 `editor::on_tab_clicked`：`AgentAssistantRSEditorWindow` 的 `sendEvent:` 在标签（`NSTabButton`）上按下时记下位置，`LeftMouseDragged` 移动超过 `CLICK_SLOP`（4 点）即视为拖动；`LeftMouseUp` 仍在容差内才算点击，父类处理完后给组里的选中标签记访问。窗口代理不再实现 `windowDidBecomeKey:`。
+- [全部] 其他记访问入口不变：打开（`open_file` / `reuse_window` / 批量打开的点中项）、“＋”新建、导入、粘贴、拖出成功、自动保存（核心 `save_text` 按存储规则记访问）。
+- [全部] 实测（本进程合成事件）：点击标签时按下、抬起都经过窗口 `sendEvent:`，标签按钮不进跟踪循环；合成拖动 260 点能真实调整标签顺序。真实窗口服务器下的点击 / 拖动需主人实机确认。
+- [全部] accept.sh 开头 `reject_dev_switches`（`lib-unverified.sh`）：环境里有任何已导出的 `AARS_E2E*` 变量即判失败；开发时用 `AARS_E2E_ONLY` 请直接运行 e2e 包，不要经 accept.sh。
+- [后续] 键盘切换标签（⌃Tab / ⌘⇧]）在本应用里可能根本不生效（没有“窗口”菜单），若主人需要键盘切换，另开任务补“窗口”菜单；补上后 e2e 的未验证项“键盘 ⌃Tab / ⌃⇧Tab 切换标签不记访问（真实键盘路径）”应自动转为真实断言。

@@ -238,3 +238,18 @@
 - **验收（本轮屏幕未锁定，`CGSSessionScreenIsLocked` 不存在）**：`zsh rust/scripts/accept.sh` 不加开关连续 3 次，18 步全部通过、0 个未验证项、退出码 0；`cargo test` 187 通过 / 0 失败 / 1 忽略；e2e 20 个场景全部 ok。另以 `AARS_E2E_ASSUME_LOCKED=1` 跑 e2e 1 次：PASS，降级为 5 个未验证项（吊栏成为 key、窗口成为前台访问顺序、批量打开点中成为 key、⌃⌥Return 最新成为 key、键盘切回自动选中标签后记访问），“用户点击标签后记访问”已不在其中。
 - **运行后检查**：只剩主人的正式版进程（`/Applications/AgentAssistant2.app`），无测试进程残留；`~/Library/Preferences` 下无 `local.agentassistant.rs.e2e.plist` 与 `.smoke.plist`；未读写正式版偏好域。
 - **需主人实机确认**：① 打开几个标签，⌘W 关掉当前标签后展开吊栏，相邻文件不应移到最右；再点一下该标签，它才移到最右。② 在吊栏对正在显示的文件点 ×，同上。③ ⌃Tab / ⌘⇧] 能否切换编辑标签（见上“局限”）。④ 双显示器：在较窄的副屏经触发角展开吊栏后按 ⌃⌥Return，打开的应是副屏上默认展示的那几张。
+
+## 12. 任务单 18：编辑窗口内只认鼠标点击标签记访问 + 验收开关与两处测试缺口（分支 `rust/t18`，基于 `c503d86`）
+
+| 项 | 提交 | 测试 | 先红证据 |
+|---|---|---|---|
+| 18-1 只有鼠标点击标签记访问（含点击已选中的标签）；键盘切换、拖动、重新激活、点进编辑区都不记；自动保存照常记 | `16c5401` | e2e 新场景“编辑窗口内只认鼠标点击标签记访问”（`e2e/click_only.rs`）：点击已选中标签、点击另一标签、合成 ⌃⇧Tab/⌃Tab、菜单动作 `selectPreviousTab:`/`selectNextTab:`、拖动标签 260 点（标签真实换位）后抬起、拖动后再点击、应用退到后台再激活、吊栏是 key 时点进编辑区、编辑后自动保存；`open_edit` 旧断言改为 `became_key_keeps_order_until_tab_click` | 旧实现 + 新测试逐项（临时副本，每步独立执行）：`鼠标点击已选中的 f4.md 标签：访问记录应只变化 ["f4.md"]，实际变化 []`；`selectPreviousTab: 从 f2.md 切到 f1.md：…应只变化 []，实际变化 ["f1.md"]`；`应用重新激活、f1.md 重新成为 key：…实际变化 ["f1.md"]`；`点进 f1.md 的编辑区使窗口成为 key：…实际变化 ["f1.md"]`。拖动：点击记访问已实现、未区分拖动时 `拖动 f1.md 的标签：访问记录应只变化 []，实际变化 ["f1.md"]`。旧规则断言 `窗口成为前台后访问顺序应更新` 在新实现下失败，按规格改写 |
+| 18-2 `accept.sh` 不受开发开关影响 | `6c99186` | `test-unverified-rule.sh` 新增 9 项：无开关放行；`AARS_ALLOW_UNVERIFIED` 不算开发开关；`AARS_E2E_ONLY`/`AARS_E2E_ASSUME_LOCKED`/`AARS_E2E_SIMULATE_UNVERIFIED`/`AARS_E2E` 各判失败；列出开关名；`accept.sh` 在第一个检查之前调用；带 `AARS_E2E_ONLY` 真实运行 `accept.sh` 立即失败且不进入任何检查 | 修前 8 项失败：`command not found: reject_dev_switches`（退出码 127），以及“accept.sh 应在第一个检查之前调用 reject_dev_switches” |
+| 18-3 关闭后一直没有 key 通知的路径 | `f040933` | `auto_select` ④：吊栏是 key 时关闭选中标签，不补发通知、只推进事件泵 0.6 秒；自动选中的标签不记；之后点击另一个标签只记它，再点击自动选中的标签只记它 | 旧实现上为红：`用户点击 f1.md 的标签后应只记它一次访问，实际变化 ["f1.md", "f3.md"]`（旧实现在按下时就给此前自动选中的 f3 记了访问） |
+| 18-4 键盘切换不静默替换 | `16c5401` | 删除 `auto_select` 中“合成 ⌃Tab 未生效就改发 `selectNextTab:`”的路径；`click_only` 合成按键未切换标签时登记未验证项，菜单动作路径作为单独一项断言 | 修前 `accept8b.log:370` 只打印“键盘切换标签经 selectNextTab:/selectPreviousTab: 动作（合成 ⌃Tab 未切换标签）”，不计未验证 |
+
+- **点击与拖动的区分**：编辑窗口 `sendEvent:` 在标签（`NSTabButton`）上按下时记下按下位置；收到 `LeftMouseDragged` 且离按下位置超过 4 点（`CLICK_SLOP`）即作废；`LeftMouseUp` 时仍有记录、且抬起位置在 4 点以内才算点击，父类处理完后给组里的选中标签记访问。拖动若被 AppKit 跟踪循环接管、抬起事件不经过窗口，也不算点击。不用时间窗。实测（本进程合成事件）：点击时按下、抬起都经过窗口 `sendEvent:`；合成拖动 260 点使标签真实换位（`["f1.md","f2.md",…]` → `["f2.md","f1.md",…]`）。
+- **与旧规则冲突处的处理**：原版及 v1.2 沿用的“窗口成为前台（key）即记访问”整体删除（窗口代理不再实现 `windowDidBecomeKey:`），随之删除任务单 15/17 的 `unselected`/`front`/`auto_pick_pending` 状态与事件泵兜底；批量打开、自动选中不再需要专门判定（它们本来就不会产生“鼠标点击标签”）。`open_edit` 中“窗口成为前台后访问顺序应更新”改为“成为前台顺序不变、点击它的标签才成为最新”。任务单 18-3 要求的“去掉兜底的变异被抓住”：兜底在 v1.5 下已不存在，改以 ④ 覆盖同一风险（关闭后的遗留状态不得吞掉之后的用户点击），且 ④ 在旧实现上为红。
+- **验收（本轮屏幕未锁定，3 次运行前 `ioreg` 均无 `CGSSessionScreenIsLocked`）**：`zsh rust/scripts/accept.sh` 不加任何开关连续 3 次，18 步全部通过，`cargo test` 187 通过 / 0 失败 / 1 忽略，e2e 21 个场景全部 ok；3 次均因 1 个未验证项判不通过（退出码 1）：`键盘 ⌃Tab / ⌃⇧Tab 切换标签不记访问（真实键盘路径）｜合成 ⌃⇧Tab 按键没有切换标签（本应用没有“窗口”菜单）`。没有使用 `AARS_ALLOW_UNVERIFIED`。
+- **运行后检查**：`pgrep` 只剩主人的正式版进程 `/Applications/AgentAssistant2.app`；`~/Library/Preferences` 下无 `local.agentassistant.rs.e2e.plist`、`.smoke.plist`；未读写正式版偏好域。
+- **需主人实机确认**：① 用鼠标点一下当前标签、点另一个标签：被点的文件在吊栏移到最右；② 拖动一个标签换位置：吊栏顺序不变；③ 在编辑区里点一下、⌘Tab 切走再切回：吊栏顺序不变；④ ⌃Tab / ⌘⇧] 能否切换标签（预计不能，因为没有“窗口”菜单；若需要，另开任务补菜单，补上后切换也不应改变吊栏顺序）；⑤ 真实触控板“轻点”与轻微手抖（移动不超过 4 点）应算点击。
