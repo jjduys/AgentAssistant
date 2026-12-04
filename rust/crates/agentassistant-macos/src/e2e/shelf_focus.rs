@@ -9,6 +9,9 @@
 //!   各收起一次：编辑窗口应重新成为 key，随后的按键直接进入文本。Esc 与外部点击调用监视回调使用的同一组
 //!   处理函数（e2e 注入指针期间监视回调忽略真实键鼠事件），自动收起由受控时钟推进 3 秒后采样。
 //!
+//! - [`run_background`]：展开前键盘焦点在其他应用（本应用在后台、编辑窗口开着）时，吊栏经三种方式收起
+//!   都不激活本应用、不让编辑窗口成为 key（沿用“吊栏展开不应激活本应用”的观测方式）。
+//!
 //! 需要本应用短暂成为前台；结束后退回后台，前台还给原来的应用。快捷键与菜单栏图标都经 e2e 专用触发入口
 //! 调用同一处理函数，不注册真实组合、不合成系统级事件。
 
@@ -29,6 +32,7 @@ const TARGET: &str = "shelf-focus.md";
 const BASE: &str = "开头";
 const ITEM_COMPOSING: &str = "编辑窗口组字时展开吊栏不抢焦点（真实输入法路径）";
 const ITEM_RETURN: &str = "吊栏收起后把键盘焦点还给编辑窗口";
+const ITEM_BACKGROUND: &str = "焦点在其他应用时吊栏收起不激活本应用";
 /// 自动收起等待时长（秒），与核心常量一致。
 const DISMISS_SECONDS: f64 = 3.0;
 
@@ -327,6 +331,48 @@ fn return_rounds(
         ensure!(
             marked || text != BASE,
             "吊栏经{label}收起后按键应直接进入文本，实际 {text:?} 标记 {marked}"
+        );
+    }
+    Ok(())
+}
+
+/// 展开前焦点在其他应用时，收起后不激活本应用（任务单 19 验收 3，回归断言）。
+pub fn run_background(e: &mut E2e) -> E2eResult {
+    let mtm = MainThreadMarker::new().ok_or("e2e 必须在主线程")?;
+    e.freeze_clock();
+    let opened = open_focused(e, mtm, ITEM_BACKGROUND)?;
+    let result = match &opened {
+        Some((window, _)) => background_rounds(e, window),
+        None => Ok(()),
+    };
+    cleanup(e, opened.as_ref().map(|(_, v)| &**v));
+    result
+}
+
+fn background_rounds(e: &E2e, window: &NSWindow) -> E2eResult {
+    // 本应用退到后台：键盘焦点交还其他应用，编辑窗口仍开着。
+    super::open_edit::settle_inactive(e);
+    if e.activated_since(e.activation_mark()) {
+        e.unverified(ITEM_BACKGROUND, "本应用无法退到后台");
+        return Ok(());
+    }
+    for how in Collapse::ALL {
+        let label = how.label();
+        let mark = e.activation_mark();
+        expand(e, Entrance::Hotkey)?;
+        ensure!(
+            e.wait_until(2.0, |app| app.shelf.is_key()),
+            "焦点在其他应用时展开吊栏，吊栏应成为 key（{label}一轮）"
+        );
+        collapse(e, how)?;
+        e.spin(0.3);
+        ensure!(
+            !e.activated_since(mark),
+            "焦点在其他应用时吊栏经{label}收起，不应激活本应用"
+        );
+        ensure!(
+            !window.isKeyWindow(),
+            "焦点在其他应用时吊栏经{label}收起，编辑窗口不应成为 key"
         );
     }
     Ok(())

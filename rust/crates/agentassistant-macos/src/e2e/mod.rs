@@ -107,6 +107,10 @@ const SCENARIOS: &[Scenario] = &[
     ("输入诊断追踪", trace::run),
     ("组字时展开吊栏不抢焦点", shelf_focus::run_composing),
     ("吊栏收起后把键盘焦点还给编辑窗口", shelf_focus::run_return),
+    (
+        "焦点在其他应用时吊栏收起不激活本应用",
+        shelf_focus::run_background,
+    ),
 ];
 
 /// 整体超时。
