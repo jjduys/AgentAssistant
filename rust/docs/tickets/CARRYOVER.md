@@ -65,3 +65,11 @@
 - [10] “关于”的快捷键显示用 `assistant.settings()`，可用状态用 `app.hotkeys.is_registered`（设置窗口打开期间为不可用）。
 - [全部] 设置窗口关闭靠事件泵钩子 `settings_window::tick` 补做收尾（约 0.1 秒延迟）。
 - [已知差异] `apply_settings` 写盘前把保留天数夹到 1–30，Swift 版写盘原样、加载时才夹；界面不可达。
+
+## 来自 17（自动选中不记访问）
+
+- [全部] 编辑窗口是 NSWindow 子类 `AgentAssistantRSEditorWindow`（`editor/window.rs`），`sendEvent:` 识别点击标签栏上的 `NSTabButton` 并调用 `editor::on_tab_clicked`；新建编辑窗口一律经 `make_window`。
+- [全部] 访问记录状态在 `Editors`：`unselected`（未经用户选中）、`front`（最近已知的选中标签）、`auto_pick_pending`（刚关闭 / 移出选中标签）。本应用明确打开 / 选中某个标签时调用 `Editors::set_front`，否则它之后成为 key 可能被当作自动选中而不记访问。
+- [全部] 关闭选中标签时，相邻标签成为 key 发生在 `windowWillClose:` 之前（此时窗口已离开标签组），所以“将自动选中”在 `on_should_close` 放行时登记。
+- [全部] 本应用没有“窗口”菜单，合成的 ⌃Tab 按键不会切换标签；e2e 的键盘切换退回 `selectNextTab:` / `selectPreviousTab:` 动作。
+- [全部] e2e：`AARS_E2E_ONLY=<场景名片段>` 只跑部分场景（开发用，验收不设）；`app.trigger.inject_screens(Some(..))` 注入屏幕几何，场景结束必须 `inject_screens(None)`。
