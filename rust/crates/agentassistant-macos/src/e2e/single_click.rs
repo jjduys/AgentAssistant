@@ -456,6 +456,7 @@ fn visible_scenarios(e: &mut E2e) -> E2eResult {
         dialogs::take_recorded().len() == 1,
         "点中的 bad.txt 失败应有一条提示"
     );
+    failed_click_shown_tab_records_nothing(e, &with_bad)?;
 
     // ⑤ 任务单 15：mouseUp 那一刻快照可见清单。翻到较早的卡片后单击，在事件泵执行打开之前吊栏刷新
     // （新文件加入、卡片条重建并回到最新一端）：打开的仍是单击那一刻看到的那几张。
@@ -811,6 +812,43 @@ pub(super) fn only_user_selection_records_access(
         eventually(e, 1.0, || changed(&before, &access_stamps(e))
             == vec![other.clone()]),
         "用户点击 {other} 的标签后应只记它一次访问，实际变化 {:?}",
+        changed(&before, &access_stamps(e))
+    );
+    Ok(())
+}
+
+/// 任务单 17：点中的文件打开失败（冷启动）时，组里显示的是随之打开的第一个标签。应用在后台、
+/// 卡顿 1.5 秒后被激活，迟到的 key 通知让它成为 key——不记访问（屏幕锁定、窗口取不到 key 时补发系统同一条
+/// 通知）；用户随后点击它的标签——记访问。输入：场景里全部文件名。
+fn failed_click_shown_tab_records_nothing(e: &E2e, known: &[String]) -> E2eResult {
+    e.app(actions::hide_shelf);
+    let shown = selected_name(e, known).ok_or("点中文件失败后组里应有显示的标签")?;
+    let window = e.app(|app| app.editors.window(&shown)).unwrap();
+    e.advance_clock(1.0);
+    let before = access_stamps(e);
+    settle_inactive(e);
+    e.spin(1.5);
+    let nsapp = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
+    #[allow(deprecated)] // `activate()` 需要 macOS 14
+    nsapp.activateIgnoringOtherApps(true);
+    if !e.wait_until(1.5, |_| window.isKeyWindow()) {
+        post_became_key(&window);
+    }
+    e.spin(0.5);
+    ensure!(
+        changed(&before, &access_stamps(e)).is_empty(),
+        "点中文件失败、应用在后台：激活后迟到的 key 通知让 {shown} 成为选中窗口不应记访问，实际变化 {:?}",
+        changed(&before, &access_stamps(e))
+    );
+    let hit = click_tab(e, &shown, known)?;
+    ensure!(
+        hit.ends_with("NSTabButton"),
+        "标签栏上 {shown} 的位置应命中标签按钮，实际 {hit}"
+    );
+    ensure!(
+        eventually(e, 1.5, || changed(&before, &access_stamps(e))
+            == vec![shown.clone()]),
+        "用户点击 {shown} 的标签后应只记它一次访问，实际变化 {:?}",
         changed(&before, &access_stamps(e))
     );
     Ok(())

@@ -458,6 +458,12 @@ fn open_batch(app: &mut App, batch: BatchOpen) {
     }
     if !app.editors.has_window(clicked) {
         // 点中的文件打开失败：其余照常已开，重新展开吊栏（与单个打开失败一致）。
+        // 此时组里显示的选中标签（冷启动时是随之打开的第一个）没有被用户选中：记为当前选中标签，
+        // 它之后再成为 key（应用激活后迟到的 key 通知）按“同一标签再次成为 key”处理，不记访问（任务单 17）。
+        if let Some(shown) = app.editors.selected_tab() {
+            app.editors.front = Some(shown);
+            app.editors.auto_pick_pending = false;
+        }
         actions::show_shelf(app);
     } else if was_open {
         reuse_window(app, clicked);
