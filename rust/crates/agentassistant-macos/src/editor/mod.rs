@@ -21,7 +21,8 @@ use agentassistant_core::Assistant;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, Message};
 use objc2_app_kit::{
-    NSApplication, NSColor, NSImageView, NSTextField, NSTextView, NSWindow, NSWindowOrderingMode,
+    NSApplication, NSColor, NSImageView, NSTextField, NSTextInputClient, NSTextView, NSWindow,
+    NSWindowOrderingMode,
 };
 use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle, NSString};
 
@@ -107,6 +108,11 @@ impl EditorWindow {
     /// 文本窗口里当前的全文。
     fn current_text(&self) -> Option<String> {
         self.text.as_ref().map(|t| t.string().to_string())
+    }
+
+    /// 输入法是否正在组字（文本视图里有未上屏的标记文本）。图片窗口为 `false`。
+    fn composing(&self) -> bool {
+        self.text.as_ref().is_some_and(|t| t.hasMarkedText())
     }
 
     fn set_status(&self, text: &str, failed: bool) {
@@ -591,7 +597,13 @@ pub fn tick(app: &mut App) {
     let now = Instant::now();
     for (name, entry) in app.editors.windows.iter_mut() {
         if entry.save_at.is_some_and(|due| due <= now) {
-            entry.flush(&mut app.assistant, name);
+            if entry.composing() {
+                // 输入法正在组字：窗口文本含未上屏的拼音，不能落盘（落盘后改动标记被清除，热重载会
+                // 把半截拼音当正文写回窗口）。顺延一个防抖周期，组字结束后再保存。
+                entry.save_at = Some(now + SAVE_DEBOUNCE);
+            } else {
+                entry.flush(&mut app.assistant, name);
+            }
         }
     }
 
@@ -604,6 +616,11 @@ pub fn tick(app: &mut App) {
         app.editors.last_reload = Some(now);
         for (name, entry) in &app.editors.windows {
             if entry.dirty {
+                continue;
+            }
+            // 输入法正在组字：标记文本的变化不发 textDidChange（窗口仍算“无改动”），
+            // 此时窗口文本含未上屏的拼音，与磁盘不同；重载会冲掉组字并让光标跳到末尾。组字结束后再查。
+            if entry.composing() {
                 continue;
             }
             let (Some(view), Ok(disk)) = (&entry.text, app.assistant.reload_text(name)) else {

@@ -14,6 +14,7 @@ mod auto_select;
 mod click_only;
 mod clipboard;
 mod hotkey_probe;
+mod ime;
 mod latest_all;
 mod menus;
 mod modal;
@@ -98,6 +99,7 @@ const SCENARIOS: &[Scenario] = &[
     ("⌃⌥Return 打开吊栏默认展示的全部文件", latest_all::run),
     ("系统自动选中的标签不记访问", auto_select::run),
     ("编辑窗口内只认鼠标点击标签记访问", click_only::run),
+    ("中文输入法组字期间不跳字", ime::run),
 ];
 
 /// 整体超时。
