@@ -81,3 +81,8 @@
 - [全部] 实测（本进程合成事件）：点击标签时按下、抬起都经过窗口 `sendEvent:`，标签按钮不进跟踪循环；合成拖动 260 点能真实调整标签顺序。真实窗口服务器下的点击 / 拖动需主人实机确认。
 - [全部] accept.sh 开头 `reject_dev_switches`（`lib-unverified.sh`）：环境里有任何已导出的 `AARS_E2E*` 变量即判失败；开发时用 `AARS_E2E_ONLY` 请直接运行 e2e 包，不要经 accept.sh。
 - [后续] 键盘切换标签（⌃Tab / ⌘⇧]）在本应用里可能根本不生效（没有“窗口”菜单），若主人需要键盘切换，另开任务补“窗口”菜单；补上后 e2e 的未验证项“键盘 ⌃Tab / ⌃⇧Tab 切换标签不记访问（真实键盘路径）”应自动转为真实断言。
+
+## 来自 19（吊栏与编辑窗口的键盘焦点）
+
+- [全部] 展开吊栏一律经 `actions::present_shelf`（不要直接调 `Shelf::present`）：它按展开前的键盘焦点决定吊栏是否成为 key，并记下要归还焦点的编辑窗口。收起时用 `actions::hide_shelf` 才会归还焦点；随后要让别的窗口成为 key 的路径（打开文件）用 `app.shelf.hide()`。
+- [全部] e2e：菜单栏图标左键用 `tray::left_click_for_e2e`；`e2e/ime_focus.rs` 的 `press` / `type_keys` / `focused` 已开放给同目录场景复用。
