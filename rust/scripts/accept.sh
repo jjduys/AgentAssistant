@@ -100,6 +100,23 @@ launch_smoke() {
   return $ok
 }
 
+# 正式二进制（隔离副本）带 --trace-input 启动：日志只写到给定文件，且有表头与首次轮询状态行；最长 10 秒后结束。
+trace_smoke() {
+  local root; root=$(mktemp -d "${TMPDIR:-/tmp}/aars-trace.XXXXXX")
+  seed_test_hotkeys "$root"
+  local log="$root/trace.log"
+  "$RELEASE_COPY_BIN" --data-dir "$root" --trace-input "$log" &
+  local pid=$! ok=1
+  for _ in {1..50}; do
+    if grep -q " start " "$log" 2>/dev/null && grep -q " poll " "$log" 2>/dev/null; then ok=0; break; fi
+    sleep 0.2
+  done
+  kill $pid 2>/dev/null; wait $pid 2>/dev/null
+  (( ok == 0 )) || { print -u2 "追踪日志缺少表头或轮询行："; cat "$log" 2>/dev/null >&2; }
+  rm -rf "$root"
+  return $ok
+}
+
 # —— 检查清单（按顺序执行）——
 step "未验证项规则自测"             zsh scripts/test-unverified-rule.sh
 step "cargo fmt --check"            cargo fmt --all --check
@@ -118,6 +135,7 @@ step "正式包不含 e2e"               zsh scripts/check-release-no-e2e.sh "$R
 step "e2e"                          run_e2e
 step "e2e：经右键菜单真实退出"     run_e2e_quit
 step "隔离数据根启动冒烟"           launch_smoke
+step "正式包输入追踪（--trace-input）" trace_smoke
 step "测试偏好域运行后不留文件"     check_test_domains_clean
 
 print "\n各项检查："

@@ -240,6 +240,7 @@ impl Shelf {
         self.canvas
             .setFrame(NSRect::new(NSPoint::ZERO, ns_rect(frame).size));
         self.rebuild(view);
+        crate::input_trace::trace("shelf.present", || "makeKeyWindow".into());
         self.panel.orderFrontRegardless();
         // 非激活面板成为 key 窗口不会激活本应用，但能接收 ⌘V（任务单 03）。
         self.panel.makeKeyWindow();
@@ -275,6 +276,9 @@ impl Shelf {
 
     /// 收起吊栏。
     pub fn hide(&mut self) {
+        if self.is_visible() {
+            crate::input_trace::trace("shelf.hide", String::new);
+        }
         self.panel.orderOut(None);
     }
 
@@ -334,6 +338,7 @@ impl Shelf {
 
     /// 按视图模型重建卡片条并布局（见模块说明）。
     fn rebuild(&mut self, view: &ShelfView) {
+        crate::input_trace::trace("shelf.rebuild", || format!("cards={}", view.cards.len()));
         self.signature = Some(view.signature.clone());
         self.rebuilds += 1;
         for card in self.cards.drain(..) {

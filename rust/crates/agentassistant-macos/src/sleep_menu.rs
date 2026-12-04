@@ -139,6 +139,7 @@ fn spawn(app: &mut App, job: Option<SleepJob>) {
 
 /// 把核心当前的睡眠状态原地写到菜单项上（标题、可用状态、状态行提示），不重建菜单。
 fn sync_menu(app: &mut App) {
+    crate::input_trace::trace("sleep.sync-menu", String::new);
     let a = &app.assistant;
     let idle = !a.sleep_is_working();
     let Some(items) = &app.menu.sleep else { return };

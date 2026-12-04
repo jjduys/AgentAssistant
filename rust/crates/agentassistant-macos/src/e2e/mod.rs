@@ -15,6 +15,7 @@ mod click_only;
 mod clipboard;
 mod hotkey_probe;
 mod ime;
+mod ime_focus;
 mod latest_all;
 mod menus;
 mod modal;
@@ -27,6 +28,7 @@ mod shelf_cards;
 mod single_click;
 mod skeleton;
 mod sleep;
+mod trace;
 mod trigger;
 
 use std::cell::Cell;
@@ -100,6 +102,8 @@ const SCENARIOS: &[Scenario] = &[
     ("系统自动选中的标签不记访问", auto_select::run),
     ("编辑窗口内只认鼠标点击标签记访问", click_only::run),
     ("中文输入法组字期间不跳字", ime::run),
+    ("经吊栏卡片打开后真实输入法组字上屏", ime_focus::run),
+    ("输入诊断追踪", trace::run),
 ];
 
 /// 整体超时。

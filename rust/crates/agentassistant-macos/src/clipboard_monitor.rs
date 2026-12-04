@@ -100,6 +100,7 @@ pub fn submit_snapshot(app: &mut App, snapshot: &ClipboardSnapshot) {
 
 /// 展示文件已改写：编辑窗口（无未保存改动）立即重载，吊栏可见时刷新卡片。
 pub fn after_write(app: &mut App) {
+    crate::input_trace::trace("clipboard.history-written", String::new);
     crate::editor::request_reload(app);
     crate::editor::refresh_shelf(app);
 }

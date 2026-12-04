@@ -28,6 +28,7 @@ use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle, NSString};
 
 use crate::app::{actions, with_app, App};
 use crate::dialogs;
+use crate::input_trace::trace;
 use window::{Built, EditorDelegate};
 
 /// 编辑停顿多久后自动保存。
@@ -144,6 +145,13 @@ impl EditorWindow {
         let Some(text) = self.current_text() else {
             return true;
         };
+        trace("editor.save", || {
+            format!(
+                "{name} len={} marked={}",
+                text.chars().count(),
+                self.composing()
+            )
+        });
         match assistant.save_text(name, &text) {
             Ok(()) => {
                 self.dirty = false;
@@ -235,6 +243,7 @@ impl Editors {
 /// 激活本应用（附属应用也要激活才能让窗口成为前台）。
 #[allow(deprecated)] // `activate()` 需要 macOS 14，最低支持 13
 fn activate_app(mtm: MainThreadMarker) {
+    trace("app.activateIgnoringOtherApps", || "editor".into());
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
 }
 
@@ -301,6 +310,7 @@ fn join_tab_group(app: &App, window: &NSWindow) {
 /// 标签栏始终可见：只有一个标签时系统默认隐藏，需要主动切换一次。
 fn ensure_tab_bar_visible(window: &NSWindow) {
     if window.tabGroup().is_some_and(|g| !g.isTabBarVisible()) {
+        trace("editor.toggleTabBar", || window.title().to_string());
         window.toggleTabBar(None);
     }
 }
@@ -417,6 +427,12 @@ fn open_batch(app: &mut App, batch: BatchOpen) {
         names = vec![selected.clone()];
     }
     let was_open = app.editors.has_window(clicked);
+    // 先收起吊栏、激活本应用，再建窗口、让窗口成为 key。吊栏（非激活面板）是 key 时，本应用未激活却持有
+    // 键盘焦点：此时让编辑窗口成为 key，它会在应用激活之前就成为 key，应用随后激活时不会激活该窗口文本视图
+    // 的输入上下文，真实输入法收下按键却不把拼音（标记文本）交给文本视图（主人真机缺陷：单击卡片打开后
+    // 中文输入法候选一闪即逝、不上屏，英文正常）。收起后窗口要等应用激活时才成为 key，输入上下文随之激活。
+    app.shelf.hide();
+    activate_app(app.mtm);
     let mut anchor = None;
     let clicked_first = app.editors.windows.is_empty();
     if clicked_first && open_tab(app, clicked, true, None) {
@@ -497,6 +513,7 @@ pub(crate) fn refresh_shelf(app: &mut App) {
 
 /// 磁盘上的文件被外部改写（如剪贴板历史更新）：让事件泵在下个周期立即检查无改动窗口的热重载。
 pub(crate) fn request_reload(app: &mut App) {
+    trace("editor.request-reload", String::new);
     app.editors.last_reload = None;
 }
 
@@ -532,6 +549,7 @@ pub(crate) fn on_should_close(name: &str, window: &NSWindow) -> bool {
 /// 组里的选中标签就是用户点中的标签，给它记一次访问——包括点击本来就选中的标签（规格 v1.5：编辑窗口内
 /// 只有鼠标点击标签记访问；窗口成为 key、键盘切换、拖动、系统自动选中都不记）。输入：收到点击的窗口。
 pub(crate) fn on_tab_clicked(window: &NSWindow) {
+    trace("editor.tab-clicked", || window.title().to_string());
     with_app(|app| {
         let Some(selected) = window.tabGroup().and_then(|g| g.selectedWindow()) else {
             return;
@@ -564,7 +582,8 @@ pub(crate) fn on_will_close(name: &str) {
 
 /// 文本被改动：标记未保存，0.35 秒后保存。
 pub(crate) fn on_text_changed(name: &str) {
-    with_app(|app| {
+    trace("editor.textDidChange", || name.to_string());
+    let handled = with_app(|app| {
         if let Some(entry) = app.editors.windows.get_mut(name) {
             entry.dirty = true;
             entry.window.setDocumentEdited(true);
@@ -572,6 +591,11 @@ pub(crate) fn on_text_changed(name: &str) {
             entry.save_at = Some(Instant::now() + SAVE_DEBOUNCE);
         }
     });
+    if handled.is_none() {
+        trace("editor.textDidChange.dropped", || {
+            format!("{name} App 被占用，未标记改动")
+        });
+    }
 }
 
 // ───────────────────────────── 事件泵 ─────────────────────────────
@@ -579,6 +603,13 @@ pub(crate) fn on_text_changed(name: &str) {
 /// 事件泵钩子：执行卡片动作、到期的防抖保存、无改动窗口的热重载，并释放已关闭的窗口。
 pub fn tick(app: &mut App) {
     app.editors.closing.clear();
+    crate::input_trace::poll(
+        app.mtm,
+        app.editors
+            .windows
+            .iter()
+            .map(|(name, w)| (name.as_str(), w.text.as_deref(), w.dirty)),
+    );
 
     for action in take_card_actions() {
         match action {
@@ -601,6 +632,7 @@ pub fn tick(app: &mut App) {
                 // 输入法正在组字：窗口文本含未上屏的拼音，不能落盘（落盘后改动标记被清除，热重载会
                 // 把半截拼音当正文写回窗口）。顺延一个防抖周期，组字结束后再保存。
                 entry.save_at = Some(now + SAVE_DEBOUNCE);
+                trace("editor.save-postponed", || format!("{name} 组字中"));
             } else {
                 entry.flush(&mut app.assistant, name);
             }
@@ -627,6 +659,13 @@ pub fn tick(app: &mut App) {
                 continue;
             };
             if view.string().to_string() != disk {
+                trace("editor.hot-reload", || {
+                    format!(
+                        "{name} diskLen={} marked={}",
+                        disk.chars().count(),
+                        view.hasMarkedText()
+                    )
+                });
                 view.setString(&NSString::from_str(&disk));
             }
         }

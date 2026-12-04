@@ -12,6 +12,7 @@ mod dialogs;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod hotkeys;
+mod input_trace;
 mod launch;
 mod menu;
 mod ports;

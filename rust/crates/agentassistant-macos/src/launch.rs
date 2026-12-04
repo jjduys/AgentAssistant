@@ -1,4 +1,4 @@
-//! 启动参数：`--data-dir <路径>`（或 `--data-dir=<路径>`）、`--show`、`--e2e`、`--e2e-quit`、
+//! 启动参数：`--data-dir <路径>`（或 `--data-dir=<路径>`）、`--show`、`--trace-input <日志文件>`、`--e2e`、`--e2e-quit`、
 //! `--e2e-hold-hotkey`（后三个只在 `e2e` feature 构建里存在）。
 //! 未识别的参数忽略（LaunchServices 可能附带 `-psn_…` 等参数）。
 
@@ -15,6 +15,8 @@ pub struct LaunchOptions {
     pub data_dir: Option<PathBuf>,
     /// `--show`：启动完成即展开吊栏。
     pub show: bool,
+    /// `--trace-input <日志文件>`：开启输入诊断追踪，写到给定文件（见 `input_trace.rs`）；不给则关闭。
+    pub trace_input: Option<PathBuf>,
     /// `--e2e`：运行端到端测试后退出。只在 `e2e` feature 构建里存在；正式构建忽略该参数。
     #[cfg(feature = "e2e")]
     pub e2e: bool,
@@ -28,7 +30,7 @@ pub struct LaunchOptions {
 }
 
 impl LaunchOptions {
-    /// 输入：去掉程序名后的参数。输出：启动参数；`--data-dir` 缺值时报错。
+    /// 输入：去掉程序名后的参数。输出：启动参数；`--data-dir`、`--trace-input` 缺值时报错。
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
         let mut opts = Self::default();
         let mut args = args.into_iter();
@@ -41,6 +43,11 @@ impl LaunchOptions {
                 opts.data_dir = Some(PathBuf::from(value));
             } else if text == "--show" {
                 opts.show = true;
+            } else if text == "--trace-input" {
+                let value = args.next().ok_or("--trace-input 需要一个日志文件路径")?;
+                opts.trace_input = Some(PathBuf::from(value));
+            } else if let Some(value) = text.strip_prefix("--trace-input=") {
+                opts.trace_input = Some(PathBuf::from(value));
             }
             #[cfg(feature = "e2e")]
             if text == "--e2e" {

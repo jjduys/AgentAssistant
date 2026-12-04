@@ -251,6 +251,14 @@ impl TriggerWatch {
                 }
             })
             .unwrap_or(false);
+            if ev.r#type() == NSEventType::KeyDown {
+                crate::input_trace::trace("monitor.keyDown", || {
+                    format!(
+                        "code={} target={target:?} consumed={consumed}",
+                        ev.keyCode()
+                    )
+                });
+            }
             if consumed {
                 std::ptr::null_mut()
             } else {

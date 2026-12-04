@@ -28,6 +28,20 @@ open build/AgentAssistant2.app                                  # 正常使用�
 build/AgentAssistant2.app/Contents/MacOS/AgentAssistantRS       # 前台运行（Ctrl-C 结束），便于看日志
 … --show                                                         # 启动即展开吊栏
 … --data-dir /tmp/aars-try                                       # 指定数据根（优先于环境变量），试用不碰真实数据
+… --trace-input ~/Desktop/aars-input.log                         # 输入诊断追踪（默认关闭），见下
+```
+
+**输入诊断追踪**（排查输入法问题用，默认关闭）：只有给了 `--trace-input <日志文件>` 才开启，日志只写到这个文件（每次启动覆盖），不写别处。
+每行一个事件：`本地时间 +启动后秒数 事件 详情`，记录编辑窗口的输入法调用（`ime.setMarkedText` 拼音、`ime.insertText` 上屏、`ime.unmarkText`、`text.setString`）、
+按键（`monitor.keyDown`、`view.keyDown`、`ctx.handleEvent` 是否被输入法处理）、输入上下文（`ctx.activate` / `ctx.deactivate` / `ctx.discardMarkedText`）、
+窗口与应用焦点（`window.become-key` / `window.resign-key`、`app.activate` / `app.deactivate`、`input-source.change`）、每个事件泵周期轮询到的变化（`poll`：key 窗口、第一响应者、输入源、各编辑窗口是否在组字 `marked`、是否有未保存改动 `dirty`），
+以及外壳动作（`editor.textDidChange` 及 App 被占用时的 `editor.textDidChange.dropped`、`editor.save`、`editor.save-postponed`、`editor.hot-reload`、`shelf.present` / `shelf.hide`、`sleep.sync-menu`、`clipboard.history-written`、`menu.rebuild` 等）。
+日志含拼音与上屏文字片段（不含文档全文），只留在本机。用法：
+
+```zsh
+# 1. 先从菜单栏右键“退出”正在运行的 AgentAssistant2；2. 从终端带参数启动（数据根照常，不加 --data-dir）：
+/Applications/AgentAssistant2.app/Contents/MacOS/AgentAssistantRS --trace-input ~/Desktop/aars-input.log
+# 3. 照常打开文件、用中文输入法打一次字（复现问题）；4. 回终端 Ctrl-C 结束，把 ~/Desktop/aars-input.log 发给开发者。
 ```
 
 操作入口：左键菜单栏图标展开/收起吊栏；右键图标弹出功能菜单（永不睡眠、展开/收起、打开最近访问文件、打开剪贴板历史、新建、导入文件…、打开存储目录、设置…、关于、退出）；

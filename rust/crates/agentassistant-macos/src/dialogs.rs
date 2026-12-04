@@ -129,6 +129,7 @@ pub fn show_info(mtm: MainThreadMarker, title: &str, body: &str) {
 /// 显示错误提示。输入：用户可见文案。交互模式下排队显示（见 [`defer`]），不阻塞调用方；
 /// 非交互模式只记录。
 pub fn show_error(_mtm: MainThreadMarker, message: &str) {
+    crate::input_trace::trace("dialog.error", || message.to_string());
     if !INTERACTIVE.with(Cell::get) {
         RECORDED.with(|list| list.borrow_mut().push(message.to_string()));
         return;

@@ -254,6 +254,8 @@ pub fn build_text(
     text_view.setTextContainerInset(NSSize::new(22.0, 20.0));
     text_view.setString(&NSString::from_str(text));
     text_view.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    // 输入诊断追踪开启时换成只多记日志的子类；关闭时不做任何改动。
+    crate::input_trace::attach_text_view(&text_view);
     root.addSubview(&scroll);
 
     let status = make_status(mtm, INITIAL_SIZE.0, status_text);

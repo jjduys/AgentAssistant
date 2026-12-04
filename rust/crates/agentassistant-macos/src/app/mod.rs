@@ -167,6 +167,7 @@ impl App {
 
     /// 按当前状态重建右键菜单并挂到菜单栏图标上（每次右键弹出前调用）。
     pub fn refresh_menu(&mut self) {
+        crate::input_trace::trace("menu.rebuild", String::new);
         self.menu = crate::menu::build(self);
         self.menu_rebuilds += 1;
         self.trigger.track_status_menu(&self.menu);
@@ -263,6 +264,12 @@ pub fn run(opts: LaunchOptions) -> ExitCode {
     };
     let nsapp = NSApplication::sharedApplication(mtm);
     nsapp.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    // 输入诊断追踪：只在给了 `--trace-input <日志文件>` 时开启；打不开文件只提示，不影响启动。
+    if let Some(path) = &opts.trace_input {
+        if let Err(message) = crate::input_trace::enable(path) {
+            eprintln!("AgentAssistantRS: {message}");
+        }
+    }
 
     let built = opts
         .resolve_data_root()
