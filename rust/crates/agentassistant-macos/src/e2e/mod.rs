@@ -11,6 +11,7 @@
 
 mod add_files;
 mod auto_select;
+mod click_only;
 mod clipboard;
 mod hotkey_probe;
 mod latest_all;
@@ -96,6 +97,7 @@ const SCENARIOS: &[Scenario] = &[
     ("单击卡片打开吊栏全部可见文件", single_click::run_visible),
     ("⌃⌥Return 打开吊栏默认展示的全部文件", latest_all::run),
     ("系统自动选中的标签不记访问", auto_select::run),
+    ("编辑窗口内只认鼠标点击标签记访问", click_only::run),
 ];
 
 /// 整体超时。

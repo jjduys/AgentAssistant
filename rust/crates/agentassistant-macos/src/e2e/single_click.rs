@@ -185,7 +185,7 @@ pub(super) fn expand_shelf(e: &E2e) -> E2eResult {
 /// 投递一次单击：按下与抬起两个合成 NSEvent 依次放进本应用事件队列，
 /// 由 [`E2e::spin`] 取出并经 `NSApplication sendEvent:` 分发（视图在 mouseDown 里若进入跟踪循环，
 /// 会自己从队列取到抬起事件，与真实点击一致）。
-fn click_once(e: &E2e, window: &NSWindow, in_window: NSPoint) {
+pub(super) fn click_once(e: &E2e, window: &NSWindow, in_window: NSPoint) {
     let nsapp = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
     let now = NSProcessInfo::processInfo().systemUptime();
     let number = window.windowNumber();
@@ -289,7 +289,7 @@ fn visible_scenarios(e: &mut E2e) -> E2eResult {
         e.app(|app| app.editors.window_count())
     );
     // 随之打开的首个标签（组里最先建的窗口）必须显示，系统会让它成为 key：
-    // 屏幕锁定时 key 通知不会真的发出，这里补发同一条通知，走窗口代理记访问的完整路径。
+    // 屏幕锁定时 key 通知不会真的发出，这里补发同一条通知（v1.5 起窗口成为 key 不记访问，断言它确实不记）。
     if let Some(first) = e.app(|app| app.editors.window(&visible[0])) {
         post_became_key(&first);
     }
@@ -638,7 +638,7 @@ pub(super) fn close_all(e: &E2e) {
     e.spin(0.3);
 }
 
-/// 发出系统在窗口成为 key 时会发的通知（经窗口代理走完整条“窗口成为前台”路径）。
+/// 发出系统在窗口成为 key 时会发的通知（与真实成为 key 时窗口代理收到的同一条通知）。
 pub(super) fn post_became_key(window: &NSWindow) {
     // SAFETY: 常量字符串由 AppKit 导出。
     let name = unsafe { objc2_app_kit::NSWindowDidBecomeKeyNotification };
@@ -717,8 +717,19 @@ pub(super) fn shelf_changes(e: &E2e, name: &str) -> E2eResult {
 }
 
 /// 在本组标签栏上点击 `name` 的标签（用户明确切换标签）：标签栏在当前选中窗口的标题栏里，
-/// 各标签等宽排在 `NSTabBarTrackView` 内；命中视图须为标签按钮。输出：点击所在窗口与命中视图类名。
+/// 各标签等宽排在 `NSTabBarTrackView` 内；命中视图须为标签按钮。输出：命中视图类名。
 pub(super) fn click_tab(e: &E2e, name: &str, known: &[String]) -> Result<String, String> {
+    let (host, in_window, hit) = tab_point(e, name, known)?;
+    click_once(e, &host, in_window);
+    Ok(hit)
+}
+
+/// 标签栏上 `name` 的标签中心：所在窗口（组里当前选中的窗口）、窗口坐标与该处命中视图的类名。
+pub(super) fn tab_point(
+    e: &E2e,
+    name: &str,
+    known: &[String],
+) -> Result<(Retained<NSWindow>, NSPoint, String), String> {
     let tabs = tab_names(e, known);
     let index = tabs
         .iter()
@@ -751,8 +762,40 @@ pub(super) fn click_tab(e: &E2e, name: &str, known: &[String]) -> Result<String,
         .hitTest(frame_view.convertPoint_fromView(in_window, None))
         .map(|v| v.class().name().to_string_lossy().into_owned())
         .unwrap_or_default();
-    click_once(e, &host, in_window);
-    Ok(hit)
+    Ok((host, in_window, hit))
+}
+
+/// 投递一次拖动：在 `from` 按下，经若干个 `LeftMouseDragged` 水平移动 `dx` 点后在终点抬起。
+/// 与 [`click_once`] 一样在本进程内构造 NSEvent 放进本应用事件队列，由事件循环（或视图的跟踪循环）取出。
+pub(super) fn drag_once(e: &E2e, window: &NSWindow, from: NSPoint, dx: f64) {
+    let nsapp = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
+    let now = NSProcessInfo::processInfo().systemUptime();
+    let number = window.windowNumber();
+    let make = |kind: NSEventType, at: NSPoint, t: f64, pressure: f32| {
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,
+            at,
+            NSEventModifierFlags::empty(),
+            t,
+            number,
+            None,
+            0,
+            1,
+            pressure,
+        )
+        .expect("构造鼠标事件")
+    };
+    const STEPS: usize = 8;
+    nsapp.postEvent_atStart(&make(NSEventType::LeftMouseDown, from, now, 1.0), false);
+    for i in 1..=STEPS {
+        let at = NSPoint::new(from.x + dx * i as f64 / STEPS as f64, from.y);
+        let t = now + 0.03 * i as f64;
+        nsapp.postEvent_atStart(&make(NSEventType::LeftMouseDragged, at, t, 1.0), false);
+    }
+    let end = NSPoint::new(from.x + dx, from.y);
+    let t = now + 0.03 * (STEPS + 1) as f64;
+    nsapp.postEvent_atStart(&make(NSEventType::LeftMouseUp, end, t, 0.0), false);
+    e.spin(0.4);
 }
 
 /// 状态判定（任务单 15，用户故事 83/86）：批量打开后，

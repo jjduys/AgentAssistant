@@ -46,11 +46,6 @@ define_class!(
             super::on_should_close(&self.ivars().name, sender)
         }
 
-        #[unsafe(method(windowDidBecomeKey:))]
-        fn window_did_become_key(&self, _notification: &NSNotification) {
-            super::on_became_key(&self.ivars().name);
-        }
-
         /// 标签栏“＋”（原生“新建标签”）经响应链送到窗口代理；这里只入队，由事件泵处理。
         /// 事件泵经 `super::new_tab_requested` 接上“新建 Markdown 笔记并在新标签打开”。
         #[unsafe(method(newWindowForTab:))]
@@ -74,17 +69,22 @@ define_class!(
     unsafe impl NSTextViewDelegate for EditorDelegate {}
 );
 
-/// 编辑窗口的实例变量：本次鼠标按下是否落在标签栏的某个标签上（等抬起时再确认一次选中结果）。
+/// 按下后移动超过这个距离（点）就算拖动而不是点击（与 AppKit 常用的拖动起始距离同一量级）。
+pub const CLICK_SLOP: f64 = 4.0;
+
+/// 编辑窗口的实例变量：本次鼠标按下若落在标签栏的某个标签上，记下按下位置（窗口坐标）；
+/// 按下后移动超过 [`CLICK_SLOP`] 即清空（这次是拖动）。抬起时仍在则是一次点击。
 #[derive(Default)]
 pub struct WindowIvars {
-    tab_press: Cell<bool>,
+    tab_press: Cell<Option<NSPoint>>,
 }
 
 define_class!(
-    /// 编辑 / 预览窗口：在标准 NSWindow 上只多做一件事——识别“用户点击了标签栏上的标签”
-    /// （任务单 17，规格 v1.4：用户点击标签是明确的选中操作，即使点的是已选中的标签、不会再发 key 通知）。
-    /// 事件照常交给 NSWindow 处理；处理完后若这次按下落在标签（`NSTabButton`，不含其上的关闭按钮）上，
-    /// 通知 `super::on_tab_clicked`。
+    /// 编辑 / 预览窗口：在标准 NSWindow 上只多做一件事——识别“用户用鼠标点击了标签栏上的标签”
+    /// （任务单 17、18，规格 v1.5：编辑窗口内只有鼠标点击标签记访问，包括点击已选中的标签）。
+    /// 事件照常交给 NSWindow 处理。点击 = 在标签（`NSTabButton`，不含其上的关闭按钮）上按下，抬起时
+    /// 与按下位置相距不超过 [`CLICK_SLOP`]，且其间没有移动超过它；抬起处理完后通知 `super::on_tab_clicked`。
+    /// 拖动标签（按下后移动）不算点击；拖动若被 AppKit 的跟踪循环接管、抬起事件不经过这里，同样不算。
     #[unsafe(super(NSWindow))]
     #[thread_kind = MainThreadOnly]
     #[name = "AgentAssistantRSEditorWindow"]
@@ -95,22 +95,32 @@ define_class!(
         #[unsafe(method(sendEvent:))]
         fn send_event(&self, event: &NSEvent) {
             let kind = event.r#type();
-            if kind == NSEventType::LeftMouseDown {
-                self.ivars().tab_press.set(self.hits_tab(event));
+            let at = event.locationInWindow();
+            let press = &self.ivars().tab_press;
+            match kind {
+                NSEventType::LeftMouseDown => press.set(self.hits_tab(event).then_some(at)),
+                // 按下后移动超过容差：这次是拖动，不再算点击。
+                NSEventType::LeftMouseDragged if press.get().is_some_and(|from| moved(from, at)) => {
+                    press.set(None)
+                }
+                _ => {}
             }
             // SAFETY: 调用父类同名方法，参数原样传递。
             let _: () = unsafe { msg_send![super(self), sendEvent: event] };
-            // 标签按钮可能在按下时（跟踪循环内）或抬起时完成选中，两处都确认一次（重复确认无副作用）。
-            let up = kind == NSEventType::LeftMouseUp;
-            if (kind == NSEventType::LeftMouseDown || up) && self.ivars().tab_press.get() {
-                if up {
-                    self.ivars().tab_press.set(false);
-                }
+            // 抬起时一次点击才完成：此刻组里的选中标签就是用户点中的标签。
+            if kind == NSEventType::LeftMouseUp
+                && press.take().is_some_and(|from| !moved(from, at))
+            {
                 super::on_tab_clicked(self);
             }
         }
     }
 );
+
+/// 两个窗口坐标点之间的移动是否超过点击容差（超过即拖动）。
+fn moved(from: NSPoint, to: NSPoint) -> bool {
+    (to.x - from.x).hypot(to.y - from.y) > CLICK_SLOP
+}
 
 impl EditorNSWindow {
     /// 这次鼠标按下是否落在标签栏的某个标签上：在窗口边框视图上命中测试，命中视图为 `NSTabButton`。

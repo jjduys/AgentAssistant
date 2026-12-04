@@ -3,16 +3,12 @@
 //! 在装配好的真实应用与真实窗口里：
 //! 1. 关闭选中的标签后，系统自动选中相邻标签——不记访问；用户随后点击该标签（本进程内合成的真实点击，
 //!    命中标签栏上的 `NSTabButton`）——记访问；
-//! 2. 自动选中的标签经键盘切换（⌃Tab 一类，标签栏的“下一个/上一个标签”动作）离开再回来——按用户选中记访问；
+//! 2. 再关闭一次，新的自动选中标签不记访问；用户点击另一个标签——只记它（键盘切换不记访问，见 `click_only.rs`）；
 //! 3. 在吊栏点 × 移出正在显示的文件后，系统自动选中相邻标签——不记访问；用户随后点击该标签——记访问。
 //!
 //! 断言一律读 `.access-history.json`（受控时钟每步推进 1 秒，记访问必然改变时间值）。
 //! 屏幕锁定时窗口无法真正成为 key：自动选中后补发系统同一条 `NSWindowDidBecomeKeyNotification`
-//! （走窗口代理的完整路径）；键盘切换依赖真实 key，锁屏时记未验证。
-
-use objc2::rc::Retained;
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
-use objc2_foundation::{NSPoint, NSProcessInfo, NSString};
+//! （走窗口代理的完整路径）。
 
 use super::open_edit::settle_inactive;
 use super::single_click::{
@@ -111,39 +107,7 @@ fn user_click_records(e: &E2e, name: &str, known: &[String]) -> E2eResult {
     Ok(())
 }
 
-/// 键盘切换标签：在当前选中窗口上投递一次合成的 ⌃Tab（⌃⇧Tab）按键；若本应用没有把它映射为切换标签，
-/// 改为发送同一快捷键在标准“窗口”菜单里对应的动作 `selectNextTab:` / `selectPreviousTab:`。
-/// 输出：实际走的路径说明。
-fn keyboard_switch(e: &E2e, host: &NSWindow, forward: bool, known: &[String]) -> String {
-    let before = selected_name(e, known);
-    let nsapp = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
-    let mut flags = NSEventModifierFlags::Control;
-    if !forward {
-        flags |= NSEventModifierFlags::Shift;
-    }
-    let tab = NSString::from_str("\t");
-    let now = NSProcessInfo::processInfo().systemUptime();
-    for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
-        if let Some(event) = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-            kind, NSPoint::ZERO, flags, now, host.windowNumber(), None, &tab, &tab, false, 48,
-        ) {
-            nsapp.postEvent_atStart(&event, false);
-        }
-    }
-    e.spin(0.3);
-    if selected_name(e, known) != before {
-        return "合成 ⌃Tab 按键".into();
-    }
-    if forward {
-        host.selectNextTab(None);
-    } else {
-        host.selectPreviousTab(None);
-    }
-    e.spin(0.3);
-    "selectNextTab:/selectPreviousTab: 动作（合成 ⌃Tab 未切换标签）".into()
-}
-
-/// ①② 关闭选中标签 → 相邻标签被系统选中不记访问；用户点击它记访问；键盘切换离开再回来记访问。
+/// ①② 关闭选中标签 → 相邻标签被系统选中不记访问；用户点击它记访问；再关一次，用户点击另一个标签只记它。
 fn close_after_auto_select(e: &E2e) -> E2eResult {
     let four = names(&["f1.md", "f2.md", "f3.md", "f4.md"]);
     prepare(e, &four)?;
@@ -168,37 +132,12 @@ fn close_after_auto_select(e: &E2e) -> E2eResult {
     let before = access_stamps(e);
     user_closes(e, &picked)?;
     let picked = auto_selected_records_nothing(e, &picked, &four, &before, "再次关闭选中的标签")?;
-    let host = e
-        .app(|app| app.editors.window(&picked))
-        .ok_or("自动选中的标签应有窗口")?;
-    if e.screen_locked() || !e.wait_until(1.5, |_| host.isKeyWindow()) {
-        e.unverified(
-            "键盘切换回自动选中的标签后记访问",
-            "窗口无法成为 key（屏幕锁定等）",
-        );
-        return Ok(());
-    }
-    let away = keyboard_switch(e, &host, false, &four);
-    let other = selected_name(e, &four).ok_or("键盘切换后应有选中标签")?;
-    ensure!(other != picked, "键盘切换后应离开 {picked}（{away}）");
-    let window: Retained<NSWindow> = e.app(|app| app.editors.window(&other)).unwrap();
-    e.wait_until(1.5, |_| window.isKeyWindow());
-    e.advance_clock(1.0);
-    let before = access_stamps(e);
-    let back = keyboard_switch(e, &window, true, &four);
-    println!("e2e: 键盘切换标签经 {back}");
-    ensure!(
-        selected_name(e, &four).as_deref() == Some(picked.as_str()),
-        "键盘切回后应选中 {picked}，实际 {:?}",
-        selected_name(e, &four)
-    );
-    ensure!(
-        eventually(e, 1.5, || changed(&before, &access_stamps(e))
-            == vec![picked.clone()]),
-        "键盘切回自动选中的 {picked} 后应按用户选中记一次访问，实际变化 {:?}",
-        changed(&before, &access_stamps(e))
-    );
-    Ok(())
+    // 用户点击另一个标签：只记它（键盘切换标签不记访问，见 `click_only.rs`）。
+    let other = tab_names(e, &four)
+        .into_iter()
+        .find(|n| *n != picked)
+        .ok_or("应有另一个标签")?;
+    user_click_records(e, &other, &four)
 }
 
 /// ③ 吊栏点 × 移出正在显示的文件 → 相邻标签被系统选中不记访问；用户点击它记访问。

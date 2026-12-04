@@ -41,7 +41,7 @@ fn scenarios(e: &mut E2e) -> E2eResult {
     same_file_single_window(e)?;
     edit_saves_to_disk(e)?;
     hot_reload_when_clean(e)?;
-    became_key_updates_order(e)?;
+    became_key_keeps_order_until_tab_click(e)?;
     unsupported_encoding(e)?;
     drag_source_and_hover(e)?;
     remove_card(e)?;
@@ -536,8 +536,10 @@ fn hot_reload_when_clean(e: &E2e) -> E2eResult {
     Ok(())
 }
 
-fn became_key_updates_order(e: &E2e) -> E2eResult {
-    // 此刻最新是刚保存的 note.txt；让 p.png 窗口成为前台后它应成为最新
+/// 窗口成为前台（成为 key）不再记访问（规格 v1.5，取代原版“窗口成为前台即记访问”）；
+/// 用户用鼠标点击它的标签才记访问、成为最新。
+fn became_key_keeps_order_until_tab_click(e: &E2e) -> E2eResult {
+    // 此刻最新是刚保存的 note.txt；让 p.png 窗口成为前台后它不应因此成为最新
     ensure!(
         shelf_names(e).last().map(String::as_str) == Some("note.txt"),
         "保存后 note.txt 应是最新，实际 {:?}",
@@ -545,26 +547,37 @@ fn became_key_updates_order(e: &E2e) -> E2eResult {
     );
     let window = e.app(|app| app.editors.window("p.png")).unwrap();
     window.makeKeyAndOrderFront(None);
-    let is_latest =
-        |app: &mut crate::app::App| names_in(app).last().map(String::as_str) == Some("p.png");
-    if e.screen_locked() || !e.wait_until(1.5, is_latest) {
+    if e.screen_locked() || !e.wait_until(1.5, |_| window.isKeyWindow()) {
         // 本环境无法让窗口真的成为 key（屏幕锁定等）：改为发出系统在窗口成为 key 时会发的同一条
-        // 通知，仍经过窗口代理走完整条记录访问的路径；“真实成为 key”这一前提登记为未验证（任务单 15）。
+        // 通知，仍经过窗口代理的完整路径；“真实成为 key”这一前提登记为未验证（任务单 15）。
         e.unverified(
-            "窗口成为前台后访问顺序更新（真实成为 key）",
+            "窗口成为前台后访问顺序不变（真实成为 key）",
             "窗口未能真正成为 key，改发 NSWindowDidBecomeKeyNotification",
         );
-        // SAFETY: 常量字符串由 AppKit 导出。
-        let name = unsafe { objc2_app_kit::NSWindowDidBecomeKeyNotification };
-        let window_object: &objc2::runtime::AnyObject = &window;
-        unsafe {
-            objc2_foundation::NSNotificationCenter::defaultCenter()
-                .postNotificationName_object(name, Some(window_object));
-        }
+        super::single_click::post_became_key(&window);
     }
+    e.spin(0.5);
     ensure!(
-        e.wait_until(3.0, is_latest),
-        "窗口成为前台后访问顺序应更新，实际 {:?}",
+        shelf_names(e).last().map(String::as_str) == Some("note.txt"),
+        "窗口成为前台不应记访问（note.txt 仍应是最新），实际 {:?}",
+        shelf_names(e)
+    );
+    let known: Vec<String> = e.app(|app| {
+        names_in(app)
+            .into_iter()
+            .filter(|n| app.editors.has_window(n))
+            .collect()
+    });
+    let hit = super::single_click::click_tab(e, "p.png", &known)?;
+    ensure!(
+        hit.ends_with("NSTabButton"),
+        "标签栏上 p.png 的位置应命中标签按钮，实际 {hit}"
+    );
+    let is_latest =
+        |app: &mut crate::app::App| names_in(app).last().map(String::as_str) == Some("p.png");
+    ensure!(
+        e.wait_until(1.5, is_latest),
+        "鼠标点击 p.png 的标签后它应成为最新，实际 {:?}",
         shelf_names(e)
     );
     Ok(())
@@ -657,7 +670,7 @@ fn remove_card(e: &E2e) -> E2eResult {
     // p.png 有预览窗口：点 × → 文件移出、窗口关闭、卡片消失；访问记录不变
     show_shelf(e)?;
     let history = e.root().files_dir().join(".access-history.json");
-    // 只比较被移出文件自己的访问时间（关闭窗口后别的窗口成为前台会记录它自己的访问）。
+    // 只比较被移出文件自己的访问时间。
     let stamp = |text: &str| {
         text.split("\"p.png\":")
             .nth(1)
