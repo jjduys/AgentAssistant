@@ -271,3 +271,21 @@
 - **运行后检查**：只剩主人的正式版进程 `/Applications/AgentAssistant2.app`；`~/Library/Preferences` 下无 `.e2e`、`.smoke` 偏好文件；未读写正式版偏好域。
 - **未验证 / 残留风险**：① 输入法由本进程直接调用 `NSTextInputClient` 方法模拟，未经真实输入法（搜狗、系统拼音等）与真实按键；为避免真实按键污染，模拟组字时本应用在后台、窗口不是 key。② 退出时 `flush_all` 若恰逢组字仍会把拼音一并保存（未改，属强制保存）。③ e2e 整体耗时 82–84 秒，距程序内看门狗 90 秒只剩约 6 秒（新场景约增加 8 秒），机器繁忙时可能触发“超时（90 秒）”。④ 其他 e2e 场景的编辑窗口仍可能被键盘前的真实输入污染。
 - **需主人实机确认**：用常用中文输入法，在打开了多个标签的编辑窗口里：① 输入拼音后停顿 1 秒以上再选词，拼音不消失、光标不跳；② 连续上屏几段后马上接着打拼音，不出现残留的拼音字母；③ 打一半拼音按 Esc 放弃，不留字母；④ 英文输入照旧。
+
+## 14. 真机缺陷（续）：经吊栏卡片打开后中文输入法候选一闪即逝、不上屏，英文正常（分支 `rust/ime-fix2`，基于 `20b643b`）
+
+| 项 | 提交 | 测试 | 先红证据 |
+|---|---|---|---|
+| 批量打开先收起吊栏、激活应用，再让编辑窗口成为 key | `92fe613` | e2e 新场景“经吊栏卡片打开后真实输入法组字上屏”（`e2e/ime_focus.rs`）：按键只在本进程内构造（`CGEvent` 包成 `NSEvent`，`postEvent` 进本应用事件队列，不投递到系统事件流），经 `sendEvent:` → `interpretKeyEvents` → `NSTextInputContext` → 当前真实输入法。先对照（应用在后台、无吊栏时直接打开，打 `ni` 应出现标记文本；不组字则登记未验证项）；再在应用后台时经触发角展开吊栏（吊栏成为 key），以单击卡片的同一动作批量打开三个文件，打 `nihao` 应有标记文本，按空格应上屏汉字、不留拼音 | 修前（把修复两行去掉，`diff` 确认变异生效）连续 2 次：`文本里应有输入法的标记文本，实际 "开头" 标记 false`（输入源 `com.bytedance.inputmethod.doubaoime.pinyin`）；对照步骤两次都组字成功 |
+| 输入诊断追踪 `--trace-input <日志文件>`（默认关闭） | `92fe613` | e2e 新场景“输入诊断追踪”（`e2e/trace.rs`）：开启后日志含表头、`ime.setMarkedText "ni"`、`ime.insertText "你"`、`editor.textDidChange`、`editor.save`、`poll`、`window.become-key`，每行带时间戳，关闭后不再增长；accept 新步骤“正式包输入追踪（--trace-input）”：正式包隔离副本带参数启动，日志有表头与轮询行 | 变异（不给文本视图换追踪子类）后场景红在 `追踪日志应含 " ime.setMarkedText \"ni\""` |
+
+- **复现方式（真实输入法路径）**：当前输入源为字节跳动豆包输入法（`com.bytedance.inputmethod.doubaoime.pinyin`，只读查询，未切换）。用 `NSEvent keyEventWithType:` 直接构造的事件，输入法不组字（被当作英文直接插入）；改用 `CGEventCreateKeyboardEvent` 构造再 `eventWithCGEvent:` 包装后，豆包正常组字（标记文本 `ni'hao`，空格上屏“你好”）。临时探针在 e2e 包内逐个触发周期性 / 事件性动作并用追踪日志取证（探针已删除）。
+- **根因（取证：追踪日志 + 变异实验）**：吊栏是非激活面板，`present()` 里 `makeKeyWindow` 后本应用**未激活却持有键盘焦点**。单击卡片走 `open_batch`：没有已开编辑窗口时，先建点中项窗口并 `makeKeyAndOrderFront`，此时吊栏还是 key、应用未激活，编辑窗口**在应用激活之前就成为 key**；随后（`7c17721` 起的 `editor/mod.rs` `open_batch` 末尾）才收起吊栏、激活应用。日志：`window.become-key 编辑窗口`（应用未激活）→ `shelf.hide` → `app.activate`，**没有 `ctx.activate`**；之后每个按键 `ctx.handleEvent handled=true`，但输入法再也不调 `setMarkedText` / `insertText`，文本不变。经吊栏打开 3/3 复现，修后同一探针 `become-key` 与 `app.activate` 同时发生并出现 `ctx.activate`，组字上屏正常。英文不经组字（豆包英文模式或真实键盘下直接插入），所以不受影响；与打开后的时间无关，直到窗口失去再取得 key 才恢复。
+  - 单个打开（`present` / `reuse_window`）本来就先收起吊栏再激活，不受影响；⌃⌥Return / 右键“打开最近访问文件”在吊栏展开时同样走 `open_batch`，一并修复。
+- **修复**：`open_batch` 开头先 `shelf.hide()` 与激活应用，再建窗口、置前；收起后窗口要等应用激活时才成为 key，输入上下文随之激活。打开失败仍按原逻辑重新展开吊栏。
+- **另一个已证实的诱因（未改，需主人决定）**：组字期间吊栏展开（触发角进入、⌃⌥Space、点菜单栏图标）时 `present()` 的 `makeKeyWindow` 抢走 key，日志 `window.resign-key 编辑窗口` → `ctx.deactivate` → 输入法 `setMarkedText ""`，拼音被丢弃；吊栏收起后没有任何窗口是 key（`poll key=-`），之后的按键无处可去，需点一下编辑窗口。规格要求吊栏展开即成为 key（接收 ⌘V、Esc），改动属规格取舍，本轮不改。
+- **已排除（组字期间真实发生，标记文本与光标均保持，日志无 `setString` / `discardMarkedText` / key 变化）**：防抖保存（顺延，`editor.save-postponed`）、热重载（跳过）、另一个标签文件被外部改写后热重载、上屏后 0.35 秒内接着组字、右键菜单重建与托盘提示更新、永不睡眠刷新与 5 秒同步、剪贴板写入后的 `request_reload` 与刷新吊栏、经真实轮询路径的剪贴板变化（命名剪贴板，6 秒内 4 次）、`setDocumentEdited` 切换、对已开窗口的再次打开（`reuse_window`）、本地按键监视（`monitor.keyDown consumed=false`）。另在 `NSApp.run` 主循环、真实鼠标采样、系统截图事件开启的生产式配置下连续三轮组字上屏均正常。核实：豆包组字时 `hasMarkedText` 为真；`setMarkedText` 不触发 `textDidChange`，上屏 `insertText` 触发；组字期间未出现 `editor.textDidChange.dropped`（App 被占用而丢失的改动通知）。
+- **验收（屏幕未锁定，环境无 `AARS_E2E*`）**：`zsh rust/scripts/accept.sh` 连续 3 次：19 步全部通过（含新增“正式包输入追踪（--trace-input）”与“正式包不含 e2e”），`cargo test` 187 通过 / 0 失败 / 1 忽略，e2e 24 个场景全部 ok（含两个新场景，真实输入法路径未降级），e2e 耗时 88 / 87 / 89 秒；3 次均因既有的 1 个未验证项判不通过（退出码 1）：`键盘 ⌃Tab / ⌃⇧Tab 切换标签不记访问（真实键盘路径）｜合成 ⌃⇧Tab 按键没有切换标签`（与第 12、13 节相同，非本次引入）。
+- **运行后检查**：只剩主人的正式版进程 `/Applications/AgentAssistant2.app`；`~/Library/Preferences` 下无 `.e2e`、`.smoke` 偏好文件；未读写正式版偏好域，未切换输入源。
+- **未验证 / 残留风险**：① 新场景依赖当前输入源对合成按键组字（中文输入法、中文模式）；否则登记未验证项，不静默通过。② 新场景需要本应用短暂成为前台（约 3 秒），键盘前的人此时打字会进入测试窗口并可能让场景失败（与第 13 节残留风险 ④ 同源）；反过来，e2e 运行期间主人正在用的编辑窗口会失去 key，豆包会丢弃正在组的拼音——在开发机上跑 e2e 时主人可能把它误认为本缺陷。③ 主人的正式版与 e2e 包的差异（bundle id、真实快捷键、真实剪贴板、真实数据）未能在 e2e 内覆盖；若修后仍复现，请用 `--trace-input` 取日志。④ e2e 整体耗时约 88 秒（看门狗 150 秒）。
+- **需主人实机确认**：退出正在运行的版本，装本分支构建后：① 展开吊栏、单击卡片打开文件（含一次打开多个标签），直接用豆包打拼音选词，应正常上屏；② ⌃⌥Return 打开后同样能打中文；③ 若仍不上屏，按 README“输入诊断追踪”从终端带 `--trace-input ~/Desktop/aars-input.log` 启动、复现一次后把日志交给开发者。
