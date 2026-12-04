@@ -760,7 +760,7 @@ pub(super) fn click_tab(e: &E2e, name: &str, known: &[String]) -> Result<String,
 ///    系统把随之打开的标签置为 key（发出系统同一条 `NSWindowDidBecomeKeyNotification`）——不记访问；
 /// 2) 用户在标签栏上点击该标签（本进程内合成的真实点击）——记一次访问。
 ///
-/// 输入：本次打开的集合、点中项、场景里全部文件名。屏幕锁定或窗口取不到 key 时第 2 步记未验证。
+/// 输入：本次打开的集合、点中项、场景里全部文件名。
 pub(super) fn only_user_selection_records_access(
     e: &E2e,
     opened: &[String],
@@ -801,15 +801,9 @@ pub(super) fn only_user_selection_records_access(
         "点击 {other} 的标签后应选中它，实际 {:?}",
         selected_name(e, known)
     );
-    if !e.wait_until(1.5, |_| window.isKeyWindow()) {
-        e.unverified(
-            "用户点击标签后该文件记访问",
-            "窗口无法成为 key（屏幕锁定等）",
-        );
-        return Ok(());
-    }
+    // 任务单 17 起，点击标签由窗口的 sendEvent: 识别并记访问，不再依赖窗口真正成为 key，锁屏下也照常断言。
     ensure!(
-        eventually(e, 1.0, || changed(&before, &access_stamps(e))
+        eventually(e, 1.5, || changed(&before, &access_stamps(e))
             == vec![other.clone()]),
         "用户点击 {other} 的标签后应只记它一次访问，实际变化 {:?}",
         changed(&before, &access_stamps(e))
