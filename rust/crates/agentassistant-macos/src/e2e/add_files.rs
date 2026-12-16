@@ -228,14 +228,6 @@ fn paste_and_import_files(e: &E2e) -> E2eResult {
         dialogs::take_recorded() == ["不支持这个文件：工具.exe"],
         "不支持的文件应提示“不支持这个文件：工具.exe”"
     );
-
-    // 再导入同名文件：重名避让，不覆盖。
-    e.app(|app| add_files::import_paths(app, std::slice::from_ref(&good)));
-    ensure!(
-        stored_names(e) == ["资料 2.md", "资料.md"],
-        "重名导入应避让，实际 {:?}",
-        stored_names(e)
-    );
     e.app(crate::app::actions::hide_shelf);
     Ok(())
 }

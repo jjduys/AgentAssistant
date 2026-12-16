@@ -11,7 +11,6 @@ use super::{ensure, E2e, E2eResult};
 use crate::app::actions;
 use crate::clipboard_monitor;
 use crate::editor;
-use crate::hotkeys::HotkeyRole;
 
 const NAME: &str = "剪贴板历史.md";
 
@@ -41,10 +40,6 @@ fn disk(e: &E2e) -> String {
 
 fn scenarios(e: &mut E2e) -> E2eResult {
     e.clear_files()?;
-    ensure!(
-        e.app(|app| app.hotkeys.is_registered(HotkeyRole::Clipboard)),
-        "剪贴板快捷键应注册成功"
-    );
     let titles = e.app(|app| app.menu.titles());
     ensure!(
         titles
@@ -53,15 +48,41 @@ fn scenarios(e: &mut E2e) -> E2eResult {
         "菜单应含“打开剪贴板历史（<快捷键>）”，实际 {titles:?}"
     );
 
-    // 基线快照不记录；第二份才记录，吊栏出现橙色卡片。
-    submit(e, snapshot(1_000_001, "启动前就有"));
+    // 收起吊栏，使用独立系统剪贴板，完全由事件泵发现复制。
+    e.app(actions::hide_shelf);
+    let pb = NSPasteboard::pasteboardWithUniqueName();
+    let copy = |text: &str| {
+        pb.clearContents();
+        pb.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
+    };
+    copy("启动前就有");
+    e.app(|app| app.clipboard.use_pasteboard(Some(pb.clone())));
+    e.spin(0.3);
     ensure!(
         !e.root().files_dir().join(NAME).exists(),
-        "首个快照不应生成文件"
+        "基线不应生成文件"
     );
-    submit(e, snapshot(1_000_002, "第一条 剪贴板文字"));
-    ensure!(disk(e).contains("第一条 剪贴板文字"), "文件应含复制的文字");
-    ensure!(!disk(e).contains("启动前就有"), "启动时已有内容不记录");
+    copy("第一条 剪贴板文字");
+    ensure!(
+        e.wait_until(2.0, |_| disk(e).contains("第一条 剪贴板文字")),
+        "首次复制应自动建文件"
+    );
+    let first = disk(e);
+    ensure!(!first.contains("启动前就有"), "启动时已有内容不记录");
+    copy("后台第二条");
+    ensure!(
+        e.wait_until(2.0, |_| disk(e).contains("后台第二条")),
+        "再次复制应自动更新"
+    );
+    let updated = disk(e);
+    ensure!(
+        updated
+            .split_once("后台第二条")
+            .is_some_and(|(_, rest)| rest.contains("第一条 剪贴板文字")),
+        "最新复制的内容应在旧内容上方"
+    );
+    ensure!(!e.app(|app| app.shelf.is_visible()), "复制不应展开吊栏");
+    e.app(|app| app.clipboard.use_pasteboard(None));
     e.app(actions::show_shelf);
     ensure!(
         e.wait_until(1.0, |app| app.shelf.is_visible()),

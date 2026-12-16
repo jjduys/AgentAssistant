@@ -1,4 +1,4 @@
-//! 剪贴板监视（任务单 07）：0.5 秒轮询剪贴板变化，把快照交给核心；启动及每 600 秒清理；
+//! 剪贴板监视（任务单 07）：0.1 秒轮询剪贴板变化，把快照交给核心；启动及每 600 秒清理；
 //! 提供“打开剪贴板历史”动作与菜单项。
 //!
 //! 业务规则（忽略类型、首个快照基线、去重、清理、渲染）都在核心门面，这里只做：
@@ -19,8 +19,6 @@ use objc2_app_kit::{NSApplication, NSPasteboard, NSPasteboardTypeString, NSWorks
 use crate::app::App;
 use crate::dialogs;
 
-/// 轮询间隔。
-const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// 定期清理间隔。
 const PRUNE_INTERVAL: Duration = Duration::from_secs(600);
 
@@ -31,7 +29,6 @@ pub struct ClipboardMonitor {
     pasteboard: Option<Retained<NSPasteboard>>,
     /// 上一次处理过的变化计数，相同则不再取快照。
     last_change_count: Option<isize>,
-    last_poll: Option<Instant>,
     last_prune: Option<Instant>,
 }
 
@@ -48,7 +45,6 @@ impl ClipboardMonitor {
     pub fn use_pasteboard(&mut self, pasteboard: Option<Retained<NSPasteboard>>) {
         self.pasteboard = pasteboard;
         self.last_change_count = None;
-        self.last_poll = None;
     }
 }
 
@@ -105,7 +101,7 @@ pub fn after_write(app: &mut App) {
     crate::editor::refresh_shelf(app);
 }
 
-/// 事件泵钩子：每 0.5 秒轮询一次剪贴板；首次运行及每 600 秒清理过期记录。
+/// 事件泵钩子：每 0.1 秒轮询一次剪贴板；首次运行及每 600 秒清理过期记录。
 pub fn tick(app: &mut App) {
     let now = Instant::now();
     if app
@@ -124,26 +120,30 @@ pub fn tick(app: &mut App) {
     // 记录关闭时停止轮询（设置里的开关）；重新开启后变化计数基线从头开始。
     if !app.assistant.records_clipboard() {
         app.clipboard.last_change_count = None;
-        app.clipboard.last_poll = None;
         return;
     }
     let Some(pasteboard) = app.clipboard.pasteboard.clone() else {
         return;
     };
-    if app
-        .clipboard
-        .last_poll
-        .is_some_and(|t| now.duration_since(t) < POLL_INTERVAL)
-    {
-        return;
-    }
-    app.clipboard.last_poll = Some(now);
     let count = pasteboard.changeCount();
     if app.clipboard.last_change_count == Some(count) {
         return;
     }
+    // 首轮只建立基线，不读取启动前的剪贴板内容。
+    let snapshot = if app.clipboard.last_change_count.is_none() {
+        ClipboardSnapshot {
+            change_count: count as i64,
+            ..Default::default()
+        }
+    } else {
+        let snapshot = read_snapshot(&pasteboard);
+        // 读取中途发生新复制时丢弃混合快照，下个 tick 重读。
+        if snapshot.change_count != count as i64 {
+            return;
+        }
+        snapshot
+    };
     app.clipboard.last_change_count = Some(count);
-    let snapshot = read_snapshot(&pasteboard);
     submit_snapshot(app, &snapshot);
 }
 

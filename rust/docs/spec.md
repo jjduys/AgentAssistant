@@ -3,6 +3,10 @@
 状态：ready-for-agent　日期：2026-12-02
 术语以 [GLOSSARY.md](../GLOSSARY.md) 为准；决策背景见 [docs/adr/](adr/)；Swift 原版行为细节（常量、文案、格式，带 `文件:行号`）见 [research/swift-behavior-inventory.md](research/swift-behavior-inventory.md)，下文称“行为清单”。凡本规格未写明的细节，一律以行为清单和 Swift 源码为准。
 
+## 文件阅读增补（2026-12-16）
+
+本次扩展 P1 的编辑器范围，新增 Markdown 渲染预览、CSV 表格和 JSON 树形阅读。下文 P1 排除项保留为历史基线。具体交互、数据保护与验收以[阅读计划](reading/PLAN.md)及 [Markdown](reading/markdown.md)、[CSV](reading/csv.md)、[JSON](reading/json.md) 三份规格为准。结构化写入和 XML 树不在本次范围。
+
 ## Problem Statement
 
 主人想检验 Rust 的工程水准：把现有 Swift + AppKit 写的 AgentAssistant（菜单栏常驻、屏幕边缘**吊栏**、剪贴板历史、截图接收、永不睡眠）用 Rust 重写，看 Rust 在业务逻辑、测试和调用 macOS 原生能力上能做到什么程度。同时要求架构能在以后扩展到 Linux 和 Windows，而本机只有 macOS。

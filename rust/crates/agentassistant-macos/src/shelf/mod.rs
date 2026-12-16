@@ -266,6 +266,8 @@ impl Shelf {
         // 非激活面板成为 key 窗口不会激活本应用，但能接收 ⌘V（任务单 03）。
         if take_key {
             self.panel.makeKeyWindow();
+            // 与原版一致：让画布成为第一响应者，⌘V 与按键才有确定的去处。
+            self.panel.makeFirstResponder(Some(&self.canvas));
         }
         self.last_refresh = self.clock.now();
     }

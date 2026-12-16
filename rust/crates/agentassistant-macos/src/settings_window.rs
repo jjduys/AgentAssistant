@@ -547,7 +547,7 @@ fn build(
     // 说明文字（自动换行）。
     let hint = NSTextField::wrappingLabelWithString(
         &NSString::from_str(&format!(
-            "点击快捷键后按新的组合键，Esc 取消录入。设置窗口打开时，全局快捷键暂停。鼠标进入所选屏幕角落的 32 × 32 点区域时展开吊栏。剪贴板历史保存在“{CLIPBOARD_HISTORY_FILE_NAME}”，超过保留天数的记录会自动删除。"
+            "点击快捷键后按新的组合键，Esc 取消录入。设置窗口打开时，全局快捷键暂停。鼠标进入所选屏幕角落的 32 × 32 点区域时展开吊栏。剪贴板历史保存在“{CLIPBOARD_HISTORY_FILE_NAME}”，超期自动删除，最多保留最新 100 条。"
         )),
         mtm,
     );

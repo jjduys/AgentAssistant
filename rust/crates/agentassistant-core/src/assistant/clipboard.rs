@@ -1,6 +1,6 @@
 //! 门面·剪贴板历史（任务单 07）。
 //!
-//! 外壳每 0.5 秒取一份剪贴板快照交给 [`Assistant::observe_clipboard`]；启动及每 600 秒调用
+//! 外壳在剪贴板变化时取一份剪贴板快照交给 [`Assistant::observe_clipboard`]；启动及每 600 秒调用
 //! [`Assistant::prune_clipboard_history`]；⌃⌥V 与菜单项先调 [`Assistant::ensure_clipboard_history_file`]
 //! 再打开返回的文件。会改写展示文件的方法返回 `true`，外壳据此通知编辑窗口热重载、刷新吊栏。
 //! 记录开关与保留天数先取默认（开、3 天），任务单 08 接入设置后经下面的 setter 下发。
@@ -23,7 +23,7 @@ impl Assistant {
             .observe(&mut self.store, snapshot, now, &offset)
     }
 
-    /// 清理超过保留天数的记录。输出：展示文件是否被写出。
+    /// 清理超期和超过条数上限的记录。输出：展示文件是否被写出。
     pub fn prune_clipboard_history(&mut self) -> CoreResult<bool> {
         let now = self.ports.clock.now();
         let clock = self.ports.clock.clone();

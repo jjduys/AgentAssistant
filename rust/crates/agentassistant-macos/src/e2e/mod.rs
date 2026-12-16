@@ -22,6 +22,7 @@ mod modal;
 mod open_edit;
 mod prefs;
 mod quit;
+mod reading;
 mod screenshot;
 mod settings;
 mod shelf_cards;
@@ -111,6 +112,7 @@ const SCENARIOS: &[Scenario] = &[
         "焦点在其他应用时吊栏收起不激活本应用",
         shelf_focus::run_background,
     ),
+    ("阅读视图 Markdown CSV JSON", reading::run),
 ];
 
 /// 整体超时。
@@ -406,12 +408,13 @@ fn run_scenarios(root: DataRoot) -> Result<(), String> {
     if std::env::var_os("AARS_E2E_SIMULATE_UNVERIFIED").is_some() {
         ctx.unverified("模拟降级项", "AARS_E2E_SIMULATE_UNVERIFIED 触发");
     }
-    // 开发时只跑部分场景：AARS_E2E_ONLY=<名称片段>（首个场景“偏好域隔离”总是执行）；accept.sh 检测到即判失败。
+    // 开发时只跑部分场景：AARS_E2E_ONLY=<名称片段>，多个片段用 | 分隔（首个场景“偏好域隔离”总是执行）；
+    // accept.sh 检测到即判失败。按功能挑场景见 scripts/e2e-feature.sh。
     let only = std::env::var("AARS_E2E_ONLY").ok();
     for (index, (name, scenario)) in SCENARIOS.iter().enumerate() {
         if only
             .as_deref()
-            .is_some_and(|part| index > 0 && !name.contains(part))
+            .is_some_and(|parts| index > 0 && !parts.split('|').any(|part| name.contains(part)))
         {
             continue;
         }

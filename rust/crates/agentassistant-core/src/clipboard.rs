@@ -1,4 +1,4 @@
-//! 剪贴板历史：快照判定、记录、去重、清理、代码识别与 Markdown 渲染（任务单 07）。
+//! 剪贴板历史：快照判定、记录、按变化计数去重、清理、代码识别与 Markdown 渲染（任务单 07）。
 //!
 //! - 外壳每次剪贴板变化取一份 [`ClipboardSnapshot`] 交给门面；核心判断是否记录
 //!   （忽略类型、文件、空白、超 100 万字符、首个快照只当基线）；
@@ -19,6 +19,8 @@ use crate::store::{atomic_write, Store, CLIPBOARD_HISTORY_FILE_NAME};
 
 /// 隐藏记录文件名（位于存储目录内）。
 const RECORD_FILE_NAME: &str = ".clipboard-history.json";
+/// 保留期内最多保存的复制记录数。
+pub const MAX_ENTRIES: usize = 100;
 /// 单条文字的字符数上限。
 pub const MAXIMUM_LENGTH: usize = 1_000_000;
 /// 默认保留天数（任务单 08 接入设置前使用）。
@@ -275,14 +277,14 @@ pub fn fence_for(text: &str) -> String {
 }
 
 /// 渲染 `剪贴板历史.md`。
-/// 输入：记录、保留天数、`utc_offset_of(unix 秒)`（本地时区偏移）。输出：Markdown 全文；记录按时间降序。
+/// 输入：记录、保留天数、`utc_offset_of(unix 秒)`（本地时区偏移）。输出：Markdown 全文；按时间降序，同秒保留新到旧的写入顺序。
 pub fn render(
     entries: &[ClipboardEntry],
     retention_days: u32,
     utc_offset_of: &dyn Fn(i64) -> i64,
 ) -> String {
     let mut out = format!(
-        "# 剪贴板历史\n\n> 自动记录最近 {retention_days} 天复制的文字（不含文件），最新的排在最前。本文件由 AgentAssistant 自动生成。\n"
+        "# 剪贴板历史\n\n> 自动记录最近 {retention_days} 天复制的文字（不含文件），最多保留 {MAX_ENTRIES} 条，最新的排在最前。本文件由 AgentAssistant 自动生成。\n"
     );
     if entries.is_empty() {
         out.push_str("\n暂无记录。\n");
@@ -435,6 +437,13 @@ pub struct ClipboardHistory {
     baseline: Option<i64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WriteReason {
+    Copy,
+    Prune,
+    Open,
+}
+
 impl ClipboardHistory {
     /// 打开时加载隐藏记录。输入：数据根与系统接口。输出：状态（记录损坏时按空处理）。
     pub(crate) fn open(ctx: &OpenContext<'_>) -> CoreResult<Self> {
@@ -512,7 +521,7 @@ impl ClipboardHistory {
         )
     }
 
-    /// 记录一段复制的文字：空白或超长忽略；只与最新一条去重（相同则刷新时间与语言）。
+    /// 记录一段复制的文字：空白或超长忽略；不同复制动作即使内容相同也分别记录。
     pub(crate) fn record(
         &mut self,
         store: &mut Store,
@@ -532,16 +541,13 @@ impl ClipboardHistory {
             text: text.to_string(),
             language: language_for(text, bundle_id, source_path),
         };
-        let mut next = sorted_desc(self.entries.clone());
-        match next.first() {
-            Some(newest) if newest.text == entry.text => next[0] = entry,
-            _ => next.insert(0, entry),
-        }
+        let mut next = self.entries.clone();
+        next.insert(0, entry);
         let next = self.pruned(next, now);
-        self.write(store, next, false, now, utc_offset_of)
+        self.write(store, next, WriteReason::Copy, now, utc_offset_of)
     }
 
-    /// 清理超过保留天数的记录；仅结果变化、或展示文件缺失且结果非空时重写。
+    /// 清理超期和超出条数上限的记录；仅结果变化、或有记录但展示文件缺失、为空或仍用旧排序时重写。
     pub(crate) fn prune(
         &mut self,
         store: &mut Store,
@@ -550,7 +556,26 @@ impl ClipboardHistory {
     ) -> CoreResult<bool> {
         let kept = self.pruned(self.entries.clone(), now);
         if kept != self.entries || (!self.file_path().exists() && !kept.is_empty()) {
-            return self.write(store, kept, false, now, utc_offset_of);
+            return self.write(store, kept, WriteReason::Prune, now, utc_offset_of);
+        }
+        // 只修复展示文件，不改动隐藏记录和访问时间。
+        if !kept.is_empty() {
+            use std::io::Read;
+            let path = self.file_path();
+            let mut header = [0; 256];
+            if let Ok(n) = fs::File::open(&path).and_then(|mut f| f.read(&mut header)) {
+                let prefix = String::from_utf8_lossy(&header[..n]);
+                if n == 0
+                    || (prefix.starts_with("# 剪贴板历史\n\n> 自动记录最近 ")
+                        && prefix.lines().nth(2).is_some_and(|line| {
+                            line.contains("新内容追加在末尾") || !line.contains("最多保留")
+                        }))
+                {
+                    let markdown = render(&kept, self.retention_days, utc_offset_of);
+                    atomic_write(&path, markdown.as_bytes())?;
+                    return Ok(true);
+                }
+            }
         }
         Ok(false)
     }
@@ -564,7 +589,7 @@ impl ClipboardHistory {
     ) -> CoreResult<&'static str> {
         if !self.file_path().exists() {
             let kept = self.pruned(self.entries.clone(), now);
-            self.write(store, kept, true, now, utc_offset_of)?;
+            self.write(store, kept, WriteReason::Open, now, utc_offset_of)?;
         }
         Ok(CLIPBOARD_HISTORY_FILE_NAME)
     }
@@ -582,16 +607,21 @@ impl ClipboardHistory {
 
     fn pruned(&self, list: Vec<ClipboardEntry>, now: SystemTime) -> Vec<ClipboardEntry> {
         let cutoff = unix_secs_of(now) - i64::from(self.retention_days.max(1)) * 86_400;
-        sorted_desc(list.into_iter().filter(|e| e.unix_secs >= cutoff).collect())
+        let mut kept = list;
+        kept.retain(|e| e.unix_secs >= cutoff);
+        // 稳定排序保留同秒内的复制先后，新记录始终在最前。
+        kept.sort_by_key(|e| std::cmp::Reverse(e.unix_secs));
+        kept.truncate(MAX_ENTRIES);
+        kept
     }
 
     /// 先原子写隐藏记录，再决定是否写展示文件（已存在、非空或强制才写）。
-    /// 展示文件此前不存在时记录访问（使其出现在吊栏），已存在时不改排序。输出：展示文件是否写出。
+    /// 新建或复制时刷新访问时间，避免持续更新的卡片因超过吊栏期限而消失。输出：展示文件是否写出。
     fn write(
         &mut self,
         store: &mut Store,
         list: Vec<ClipboardEntry>,
-        force: bool,
+        reason: WriteReason,
         now: SystemTime,
         utc_offset_of: &dyn Fn(i64) -> i64,
     ) -> CoreResult<bool> {
@@ -610,19 +640,14 @@ impl ClipboardHistory {
         atomic_write(&self.record_path(), &bytes)?;
         self.entries = list;
         let existed = self.file_path().exists();
-        if !(existed || !self.entries.is_empty() || force) {
+        if !(existed || !self.entries.is_empty() || reason == WriteReason::Open) {
             return Ok(false);
         }
         let markdown = render(&self.entries, self.retention_days, utc_offset_of);
         atomic_write(&self.file_path(), markdown.as_bytes())?;
-        if !existed {
+        if !existed || reason == WriteReason::Copy {
             store.record_access(CLIPBOARD_HISTORY_FILE_NAME, now)?;
         }
         Ok(true)
     }
-}
-
-fn sorted_desc(mut list: Vec<ClipboardEntry>) -> Vec<ClipboardEntry> {
-    list.sort_by_key(|e| std::cmp::Reverse(e.unix_secs));
-    list
 }

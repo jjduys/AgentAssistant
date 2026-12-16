@@ -54,15 +54,17 @@ define_class!(
             with_app(|app| add_files::receive_pasteboard(app, &pasteboard)).is_some()
         }
 
+        /// 画布可成为第一响应者：吊栏展开时把它设为第一响应者（与原版 `Shelf.swift:123` 一致）。
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+
         /// ⌘V：吊栏成为 key 窗口时粘贴；其他按键交给默认处理。
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
-            let flags = event.modifierFlags() & NSEventModifierFlags::DeviceIndependentFlagsMask;
-            let is_paste = flags == NSEventModifierFlags::Command
-                && event
-                    .charactersIgnoringModifiers()
-                    .is_some_and(|chars| chars.to_string() == "v");
-            if is_paste {
+            if is_paste_key(event) {
+                crate::input_trace::trace("shelf.paste", || "performKeyEquivalent".into());
                 with_app(add_files::paste_action).is_some()
             } else {
                 let handled: bool = unsafe { msg_send![super(self), performKeyEquivalent: event] };
@@ -71,6 +73,18 @@ define_class!(
         }
     }
 );
+
+/// 是否为 ⌘V：只看 ⌘ ⇧ ⌃ ⌥ 四个修饰键（忽略大写锁定、小键盘等标志），要求仅按下 ⌘。
+pub fn is_paste_key(event: &NSEvent) -> bool {
+    let mask = NSEventModifierFlags::Command
+        | NSEventModifierFlags::Shift
+        | NSEventModifierFlags::Control
+        | NSEventModifierFlags::Option;
+    event.modifierFlags() & mask == NSEventModifierFlags::Command
+        && event
+            .charactersIgnoringModifiers()
+            .is_some_and(|chars| chars.to_string().eq_ignore_ascii_case("v"))
+}
 
 impl DropCanvas {
     /// 创建画布并登记可接收的拖放类型。输入：主线程标记与初始 frame。

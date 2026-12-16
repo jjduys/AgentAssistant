@@ -151,6 +151,8 @@ impl App {
         app.main_menu.install();
         app.tray = Some(Tray::new()?);
         app.refresh_menu();
+        // 在启动返回前建立基线，避免首次定时器触发前的复制被忽略。
+        clipboard_monitor::tick(&mut app);
         app.ticker = Some(runloop::Ticker::start(mtm));
         Ok(app)
     }

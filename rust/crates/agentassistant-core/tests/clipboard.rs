@@ -107,7 +107,7 @@ fn no_history_file_before_the_first_copy() {
 }
 
 #[test]
-fn history_file_content_matches_the_original_format() {
+fn history_shows_newest_first_with_original_formatting() {
     let mut f = Fixture::new();
     f.go_back(4 * 86_400);
     f.copy("旧内容", NOTES, Some("/Applications/Notes.app"));
@@ -126,7 +126,7 @@ fn history_file_content_matches_the_original_format() {
     let text = f.markdown();
 
     assert!(text.starts_with(
-        "# 剪贴板历史\n\n> 自动记录最近 3 天复制的文字（不含文件），最新的排在最前。本文件由 AgentAssistant 自动生成。\n"
+        "# 剪贴板历史\n\n> 自动记录最近 3 天复制的文字（不含文件），最多保留 100 条，最新的排在最前。本文件由 AgentAssistant 自动生成。\n"
     ));
     assert!(!text.contains("旧内容"), "超过保留期的条目应被丢弃");
     assert!(
@@ -172,7 +172,7 @@ fn history_file_appears_on_the_shelf_with_the_marker() {
 }
 
 #[test]
-fn rewriting_an_existing_file_keeps_the_shelf_order() {
+fn copy_restores_an_aged_out_card_as_newest() {
     let mut f = Fixture::new();
     f.copy("第一条", NOTES, None);
     f.advance(10);
@@ -181,32 +181,33 @@ fn rewriting_an_existing_file_keeps_the_shelf_order() {
     f.assistant
         .record_access_at("later.txt", f.clock.now())
         .unwrap();
-    f.advance(10);
+    f.advance(4 * 86_400);
+    assert!(f.assistant.shelf_view().unwrap().cards.is_empty());
     f.copy("第二条", NOTES, None);
     let view = f.assistant.shelf_view().unwrap();
     assert_eq!(
         view.cards.last().unwrap().name,
-        "later.txt",
-        "已存在时只刷新不改排序"
+        "剪贴板历史.md",
+        "再次复制应让已过期的卡片重新可见"
     );
 }
 
 #[test]
-fn copying_the_same_text_again_does_not_duplicate() {
+fn same_second_copies_stay_newest_first_even_after_restart() {
     let mut f = Fixture::new();
-    let code = "let a = 1;\nprint(\"```\")\n";
-    f.copy("另一条", NOTES, None);
-    f.advance(1);
-    f.copy(code, XCODE, Some("/Users/demo/main.swift"));
-    f.advance(5);
-    f.copy(code, XCODE, Some("/Users/demo/main.swift"));
-    assert_eq!(f.assistant.clipboard_entries().len(), 2);
-    // 只与最新一条比较：中间夹了别的内容就会重复记录。
-    f.advance(1);
-    f.copy("夹在中间", NOTES, None);
-    f.advance(1);
-    f.copy(code, XCODE, Some("/Users/demo/main.swift"));
-    assert_eq!(f.assistant.clipboard_entries().len(), 4);
+    f.copy("第一次", NOTES, None);
+    let snap = f.snapshot("第二次", NOTES, None);
+    assert!(f.assistant.observe_clipboard(&snap).unwrap());
+    assert!(!f.assistant.observe_clipboard(&snap).unwrap());
+    let before = f.markdown();
+    assert!(before.find("第一次").unwrap() > before.find("第二次").unwrap());
+    f.restart();
+    f.copy("第二次", NOTES, None);
+    assert!(f
+        .markdown()
+        .ends_with(before.split_once("\n---\n").unwrap().1));
+    assert_eq!(f.markdown().matches("第二次").count(), 2);
+    assert_eq!(f.assistant.clipboard_entries().len(), 3);
 }
 
 #[test]
@@ -298,6 +299,26 @@ fn prune_rewrites_only_when_something_changed() {
         "展示文件缺失且有记录时重写"
     );
     assert!(f.history_path().exists());
+}
+
+#[test]
+fn startup_repairs_empty_and_legacy_views_without_changing_records() {
+    let mut f = Fixture::new();
+    f.copy("旧记录", NOTES, None);
+    f.copy("新记录", NOTES, None);
+    let expected = f.markdown();
+    let records = fs::read(f.record_path()).unwrap();
+    for stale in [
+        String::new(),
+        expected.replace("最新的排在最前", "新内容追加在末尾"),
+    ] {
+        fs::write(f.history_path(), stale).unwrap();
+        f.restart();
+        assert!(f.assistant.prune_clipboard_history().unwrap());
+        assert_eq!(f.markdown(), expected);
+        assert_eq!(fs::read(f.record_path()).unwrap(), records);
+        assert!(!f.assistant.prune_clipboard_history().unwrap());
+    }
 }
 
 #[test]
@@ -487,4 +508,34 @@ fn corrupted_record_is_treated_as_empty() {
     f.restart();
     assert!(f.assistant.clipboard_entries().is_empty());
     assert!(f.copy("仍可记录", NOTES, None));
+}
+
+#[test]
+fn startup_and_new_copies_enforce_both_limits() {
+    let mut f = Fixture::new();
+    // 旧版数据，含一条过期记录和 105 条同秒记录（新到旧）。
+    let mut rows = vec![serde_json::json!({"date":"2026-11-01T00:00:00Z","text":"已过期"})];
+    rows.extend((1..=105).rev().map(|i| {
+        serde_json::json!({
+            "date":"2026-11-14T10:15:00Z","text":format!("记录{i:03}")
+        })
+    }));
+    fs::write(f.record_path(), serde_json::to_vec(&rows).unwrap()).unwrap();
+    f.restart();
+    assert!(f.assistant.prune_clipboard_history().unwrap());
+    assert_eq!(f.assistant.clipboard_entries().len(), 100);
+    assert_eq!(f.assistant.clipboard_entries()[99].text, "记录006");
+    assert!(!f.markdown().contains("已过期"));
+    f.copy("记录106", NOTES, None);
+    let md = f.markdown();
+    assert_eq!(md.matches("\n### ").count(), 100);
+    assert!(md.find("记录106").unwrap() < md.find("记录105").unwrap());
+    assert!(!md.contains("记录006"));
+    f.restart();
+    assert_eq!(f.assistant.clipboard_entries().len(), 100);
+    assert_eq!(f.assistant.clipboard_entries()[99].text, "记录007");
+    f.advance(4 * 86_400);
+    f.copy("保留期内", NOTES, None);
+    assert_eq!(f.assistant.clipboard_entries().len(), 1);
+    assert!(!f.markdown().contains("记录106"));
 }

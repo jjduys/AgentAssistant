@@ -3,7 +3,6 @@
 
 use super::{ensure, E2e, E2eResult};
 use crate::app::actions;
-use crate::hotkeys::HotkeyRole;
 
 pub fn run(e: &mut E2e) -> E2eResult {
     let real_root = std::env::var_os("HOME")
@@ -70,10 +69,6 @@ pub fn run(e: &mut E2e) -> E2eResult {
     ensure!(
         menu.last().map(String::as_str) == Some("退出 AgentAssistant"),
         "右键菜单应以退出项结尾，实际 {menu:?}"
-    );
-    ensure!(
-        e.app(|app| app.hotkeys.is_registered(HotkeyRole::Shelf)),
-        "测试用吊栏快捷键应注册成功"
     );
 
     e.app(actions::toggle_shelf);

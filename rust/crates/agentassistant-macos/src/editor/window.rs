@@ -36,6 +36,13 @@ define_class!(
     #[ivars = DelegateIvars]
     pub struct EditorDelegate;
 
+    impl EditorDelegate {
+        #[unsafe(method(toggleReading:))]
+        fn toggle_reading(&self, _sender: &AnyObject) {
+            super::reading::toggle(&self.ivars().name);
+        }
+    }
+
     unsafe impl NSObjectProtocol for EditorDelegate {}
 
     unsafe impl NSWindowDelegate for EditorDelegate {

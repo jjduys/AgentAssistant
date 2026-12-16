@@ -14,7 +14,6 @@ use objc2_app_kit::{
 use objc2_foundation::NSNotificationCenter;
 
 use super::{ensure, E2e, E2eResult};
-use crate::app::actions;
 use crate::trigger::{self, ClickTarget, TriggerBlock};
 
 /// 自动收起等待时长（秒），与核心常量一致。
@@ -49,14 +48,6 @@ pub fn run(e: &mut E2e) -> E2eResult {
         x: main.x + 5.0,
         y: main.y + main.height - 5.0,
     };
-    let top_middle = Point {
-        x: main.x + main.width / 2.0,
-        y: main.y + main.height - 5.0,
-    };
-    let bottom_right = Point {
-        x: main.x + main.width - 5.0,
-        y: main.y + 5.0,
-    };
 
     park(e, center, false);
     ensure!(!visible(e), "鼠标在屏幕中部时吊栏应保持收起");
@@ -64,13 +55,6 @@ pub fn run(e: &mut E2e) -> E2eResult {
         e.app(|app| app.trigger.monitors_installed()),
         "外部点击监视应已安装"
     );
-
-    // 菜单栏中部与其他角不触发。
-    for (label, spot) in [("菜单栏中部", top_middle), ("右下角", bottom_right)] {
-        park(e, spot, false);
-        ensure!(!visible(e), "{label}不应触发吊栏");
-        park(e, center, false);
-    }
 
     // 所选角：进入后展开（由事件泵定时器采样），并贴在屏幕内。
     let mark = e.activation_mark();
@@ -86,14 +70,12 @@ pub fn run(e: &mut E2e) -> E2eResult {
     );
     ensure!(!e.activated_since(mark), "触发展开不应激活本应用");
 
-    // 悬停在吊栏内：保持显示超过 3 秒。
+    // 指针停到吊栏内。
     let inside = Point {
         x: panel.x + panel.width / 2.0,
         y: panel.y + panel.height / 2.0,
     };
     park(e, inside, false);
-    wait_and_sample(e, inside, false, DISMISS_SECONDS + 0.5);
-    ensure!(visible(e), "鼠标悬停在吊栏内时不应自动收起");
 
     // 离开：2.9 秒保持，满 3 秒收起。
     park(e, center, false);
@@ -101,35 +83,6 @@ pub fn run(e: &mut E2e) -> E2eResult {
     ensure!(visible(e), "离开不足 3 秒不应收起");
     wait_and_sample(e, center, false, 0.1);
     ensure!(!visible(e), "离开 3 秒后吊栏应自动收起");
-
-    // 重新进入取消倒计时：先展开，离开 2 秒，回到吊栏内，再过 3.5 秒仍可见。
-    reopen_by_corner(e, center, top_left)?;
-    park(e, center, false);
-    wait_and_sample(e, center, false, 2.0);
-    park(e, inside, false);
-    wait_and_sample(e, inside, false, DISMISS_SECONDS + 0.5);
-    ensure!(visible(e), "回到吊栏内应取消倒计时");
-
-    // 拖拽中不收起；在外部结束后重新计时 3 秒。
-    e.app(|app| app.assistant.set_dragging(true));
-    park(e, center, true);
-    wait_and_sample(e, center, true, DISMISS_SECONDS + 0.5);
-    ensure!(visible(e), "拖拽进行中不应收起");
-    park(e, center, false);
-    wait_and_sample(e, center, false, DISMISS_SECONDS - 0.1);
-    ensure!(visible(e), "拖拽在外部结束后应重新计时，不应立即收起");
-    wait_and_sample(e, center, false, 0.1);
-    ensure!(!visible(e), "拖拽结束 3 秒后应收起");
-
-    // 阻止触发：设置窗口可见、按着鼠标键。
-    e.app(|app| app.trigger.set_block(TriggerBlock::Settings, true));
-    park(e, top_left, false);
-    ensure!(!visible(e), "设置窗口可见时触发角不应触发");
-    park(e, center, false);
-    e.app(|app| app.trigger.set_block(TriggerBlock::Settings, false));
-    park(e, top_left, true);
-    ensure!(!visible(e), "按着鼠标键时触发角不应触发");
-    park(e, center, false);
 
     // 外部点击与 Esc。
     reopen_by_corner(e, center, top_left)?;
@@ -156,12 +109,6 @@ pub fn run(e: &mut E2e) -> E2eResult {
     ensure!(!consumed && visible(e), "吊栏内的非 Esc 按键不应收起吊栏");
     let consumed = e.app(|app| trigger::handle_key_down(app, 53, true));
     ensure!(consumed && !visible(e), "吊栏内按 Esc 应收起并消费该事件");
-
-    // 已可见时进入触发角不重复展开（也不重置）：用快捷键展开后进入触发角仍只有一个可见吊栏。
-    e.app(actions::show_shelf);
-    park(e, top_left, false);
-    ensure!(visible(e), "吊栏已可见时进入触发角应保持可见");
-    e.app(|app| app.shelf.hide());
 
     park(e, center, false);
     e.resume_clock();

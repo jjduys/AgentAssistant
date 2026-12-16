@@ -16,6 +16,7 @@ mod input_trace;
 mod launch;
 mod menu;
 mod ports;
+mod preview;
 mod shelf;
 mod tray;
 

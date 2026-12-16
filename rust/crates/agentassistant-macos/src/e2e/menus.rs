@@ -131,10 +131,16 @@ fn context_menu_unavailable_suffix(e: &E2e) -> E2eResult {
         "快捷键不可用时图标提示应追加说明"
     );
     e.app(|app| app.reload_hotkeys());
-    ensure!(
-        e.app(|app| app.hotkeys.is_registered(HotkeyRole::Shelf)),
-        "恢复后快捷键应重新注册"
-    );
+    for (role, label) in [
+        (HotkeyRole::Shelf, "展开 / 收起挂载线"),
+        (HotkeyRole::Latest, "打开最近访问文件"),
+        (HotkeyRole::Clipboard, "打开剪贴板历史"),
+    ] {
+        ensure!(
+            e.app(|app| app.hotkeys.is_registered(role)),
+            "恢复后“{label}”快捷键应重新注册"
+        );
+    }
     let titles = e.app(|app| app.menu.titles());
     ensure!(
         !titles.iter().any(|t| t.contains(UNAVAILABLE)),

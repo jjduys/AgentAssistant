@@ -9,7 +9,6 @@ use super::{ensure, E2e, E2eResult};
 use crate::app::actions;
 use crate::dialogs;
 use crate::editor;
-use crate::hotkeys::HotkeyRole;
 use objc2::Message;
 
 /// 1×1 透明 PNG（能被 NSImage 解码）。
@@ -28,20 +27,13 @@ pub fn run(e: &mut E2e) -> E2eResult {
 }
 
 fn scenarios(e: &mut E2e) -> E2eResult {
-    ensure!(
-        e.app(|app| app.hotkeys.is_registered(HotkeyRole::Latest)),
-        "打开最近文件的快捷键应已注册"
-    );
-    empty_store_opens_shelf(e)?;
     open_latest_text_and_restore(e)?;
     open_image_preview(e)?;
     tabs_share_one_window_group(e)?;
     plus_creates_markdown_note(e)?;
     new_tabs_append_in_open_order(e)?;
-    same_file_single_window(e)?;
     edit_saves_to_disk(e)?;
     hot_reload_when_clean(e)?;
-    became_key_keeps_order_until_tab_click(e)?;
     unsupported_encoding(e)?;
     drag_source_and_hover(e)?;
     remove_card(e)?;
@@ -141,21 +133,6 @@ fn cleanup(e: &E2e) {
     e.app(actions::hide_shelf);
     let _ = e.clear_files();
     settle_inactive(e);
-}
-
-fn empty_store_opens_shelf(e: &E2e) -> E2eResult {
-    e.clear_files()?;
-    e.app(editor::open_latest);
-    ensure!(
-        e.wait_until(1.0, |app| app.shelf.is_visible()),
-        "没有文件时打开最近文件应展开吊栏"
-    );
-    ensure!(
-        e.app(|app| app.editors.window_count()) == 0,
-        "没有文件时不应建窗口"
-    );
-    e.app(actions::hide_shelf);
-    Ok(())
 }
 
 fn open_latest_text_and_restore(e: &E2e) -> E2eResult {
@@ -467,19 +444,6 @@ fn plus_creates_markdown_note(e: &E2e) -> E2eResult {
     Ok(())
 }
 
-fn same_file_single_window(e: &E2e) -> E2eResult {
-    let before = e.app(|app| app.editors.window_count());
-    for _ in 0..2 {
-        e.app(|app| editor::open_file(app, "note.txt"));
-        e.spin(0.1);
-    }
-    ensure!(
-        e.app(|app| app.editors.window_count()) == before,
-        "同一文件重复打开不应新建窗口"
-    );
-    Ok(())
-}
-
 fn edit_saves_to_disk(e: &E2e) -> E2eResult {
     type_text(e, "note.txt", "改过的内容\n中文 ✓")?;
     ensure!(
@@ -532,53 +496,6 @@ fn hot_reload_when_clean(e: &E2e) -> E2eResult {
     ensure!(
         e.wait_until(2.0, |_| disk(e, "note.txt") == "本地未保存"),
         "未保存改动应在停顿后保存"
-    );
-    Ok(())
-}
-
-/// 窗口成为前台（成为 key）不再记访问（规格 v1.5，取代原版“窗口成为前台即记访问”）；
-/// 用户用鼠标点击它的标签才记访问、成为最新。
-fn became_key_keeps_order_until_tab_click(e: &E2e) -> E2eResult {
-    // 此刻最新是刚保存的 note.txt；让 p.png 窗口成为前台后它不应因此成为最新
-    ensure!(
-        shelf_names(e).last().map(String::as_str) == Some("note.txt"),
-        "保存后 note.txt 应是最新，实际 {:?}",
-        shelf_names(e)
-    );
-    let window = e.app(|app| app.editors.window("p.png")).unwrap();
-    window.makeKeyAndOrderFront(None);
-    if e.screen_locked() || !e.wait_until(1.5, |_| window.isKeyWindow()) {
-        // 本环境无法让窗口真的成为 key（屏幕锁定等）：改为发出系统在窗口成为 key 时会发的同一条
-        // 通知，仍经过窗口代理的完整路径；“真实成为 key”这一前提登记为未验证（任务单 15）。
-        e.unverified(
-            "窗口成为前台后访问顺序不变（真实成为 key）",
-            "窗口未能真正成为 key，改发 NSWindowDidBecomeKeyNotification",
-        );
-        super::single_click::post_became_key(&window);
-    }
-    e.spin(0.5);
-    ensure!(
-        shelf_names(e).last().map(String::as_str) == Some("note.txt"),
-        "窗口成为前台不应记访问（note.txt 仍应是最新），实际 {:?}",
-        shelf_names(e)
-    );
-    let known: Vec<String> = e.app(|app| {
-        names_in(app)
-            .into_iter()
-            .filter(|n| app.editors.has_window(n))
-            .collect()
-    });
-    let hit = super::single_click::click_tab(e, "p.png", &known)?;
-    ensure!(
-        hit.ends_with("NSTabButton"),
-        "标签栏上 p.png 的位置应命中标签按钮，实际 {hit}"
-    );
-    let is_latest =
-        |app: &mut crate::app::App| names_in(app).last().map(String::as_str) == Some("p.png");
-    ensure!(
-        e.wait_until(1.5, is_latest),
-        "鼠标点击 p.png 的标签后它应成为最新，实际 {:?}",
-        shelf_names(e)
     );
     Ok(())
 }

@@ -1,0 +1,69 @@
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test ports::trash::tests::移到废纸篓后原处消失 ... ignored, 会触碰真实废纸篓，仅手动运行
+test result: ok. 26 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+e2e: 偏好域隔离 ... ok
+e2e: 骨架与示踪弹 ... ok
+e2e: 永不睡眠 ... ok
+e2e: 永不睡眠菜单原地更新 ... ok
+e2e: 吊栏卡片 ... ok
+e2e: 打开编辑拖出移出 ... ok
+e2e: 添加文件 ... ok
+e2e: 剪贴板历史 ... ok
+e2e: 触发角与自动收起 ... ok
+e2e: 拖入离开保持拖拽状态 ... ok
+e2e: 右键菜单打开期间不触发角展开 ... ok
+e2e: 截图接收 ... ok
+e2e: 设置窗口 ... ok
+e2e: 设置保存经真实试注册 ... ok
+e2e: 菜单、关于、退出保护 ... ok
+e2e: 模态期间事件泵 ... ok
+e2e: 单击吊栏卡片即打开 ... ok
+e2e: 单击卡片打开吊栏全部可见文件 ... ok
+e2e: ⌃⌥Return 打开吊栏默认展示的全部文件 ... ok
+e2e: 系统自动选中的标签不记访问 ... ok
+AARS-E2E-UNVERIFIED: 键盘 ⌃Tab / ⌃⇧Tab 切换标签不记访问（真实键盘路径）｜合成 ⌃⇧Tab 按键没有切换标签（本应用没有“窗口”菜单），真实键盘路径未执行
+e2e: 编辑窗口内只认鼠标点击标签记访问 ... ok
+e2e: 中文输入法组字期间不跳字 ... ok
+e2e: 经吊栏卡片打开后真实输入法组字上屏 ... ok
+e2e: 输入诊断追踪 ... ok
+e2e: 组字时展开吊栏不抢焦点 ... ok
+e2e: 吊栏收起后把键盘焦点还给编辑窗口 ... ok
+e2e: 焦点在其他应用时吊栏收起不激活本应用 ... ok
+e2e: 阅读视图 Markdown CSV JSON ... ok
+AgentAssistantRS e2e: PASS
+  [通过] 未验证项规则自测（0s）
+  [通过] cargo fmt --check（0s）
+  [通过] cargo clippy -D warnings（含 e2e）（0s）
+  [通过] cargo clippy -D warnings（正式构建）（0s）
+  [通过] cargo test（11s）
+  [通过] 核心 check: Windows（1s）
+  [通过] 核心 check: Linux（1s）
+  [通过] 构建 .app（3s）
+  [通过] codesign --verify（1s）
+  [通过] Info.plist 校验（0s）
+  [通过] 构建 e2e 测试包（0s）
+  [通过] e2e 包使用独立 bundle id（0s）
+  [通过] 正式包隔离副本（独立偏好域）（0s）
+  [通过] 正式包不含 e2e（8s）
+  [通过] e2e（98s）
+  [通过] e2e：经右键菜单真实退出（1s）
+  [通过] 隔离数据根启动冒烟（1s）
+  [通过] 正式包输入追踪（--trace-input）（0s）
+  [通过] 测试偏好域运行后不留文件（0s）
+!!! 验收不通过：存在 1 个未验证项（环境降级，断言没有真实执行）：
+  [未验证] 键盘 ⌃Tab / ⌃⇧Tab 切换标签不记访问（真实键盘路径）｜合成 ⌃⇧Tab 按键没有切换标签（本应用没有“窗口”菜单），真实键盘路径未执行

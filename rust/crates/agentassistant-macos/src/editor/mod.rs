@@ -10,6 +10,7 @@
 //!
 //! 业务规则（解码、原子保存、访问记录、回收站）全部在核心门面，这里只管窗口。
 
+mod reading;
 mod window;
 
 use std::cell::RefCell;
@@ -84,6 +85,7 @@ pub struct EditorWindow {
     window: Retained<NSWindow>,
     /// 窗口代理（AppKit 只弱引用代理，由这里持有）。
     _delegate: Retained<EditorDelegate>,
+    reader: Option<reading::Reader>,
     text: Option<Retained<NSTextView>>,
     image: Option<Retained<NSImageView>>,
     status: Retained<NSTextField>,
@@ -98,6 +100,7 @@ impl EditorWindow {
         Self {
             window: b.window,
             _delegate: b.delegate,
+            reader: None,
             text: b.text,
             image: b.image,
             status: b.status,
@@ -404,7 +407,8 @@ fn add_tab(app: &mut App, target: &OpenTarget, select: bool, before: Option<&NSW
         }
         OpenTarget::Image { name, path } => window::build_image(app.mtm, name, path),
     };
-    let entry = EditorWindow::from_built(built);
+    let mut entry = EditorWindow::from_built(built);
+    entry.install_reader(&name);
     let first = app.editors.windows.is_empty();
     match before {
         Some(anchor) => anchor.addTabbedWindow_ordered(&entry.window, NSWindowOrderingMode::Below),
@@ -662,7 +666,7 @@ pub fn tick(app: &mut App) {
         .is_none_or(|t| now.duration_since(t) >= RELOAD_INTERVAL)
     {
         app.editors.last_reload = Some(now);
-        for (name, entry) in &app.editors.windows {
+        for (name, entry) in &mut app.editors.windows {
             if entry.dirty {
                 continue;
             }
@@ -683,6 +687,9 @@ pub fn tick(app: &mut App) {
                     )
                 });
                 view.setString(&NSString::from_str(&disk));
+                if entry.reading() {
+                    entry.render_reader();
+                }
             }
         }
     }
